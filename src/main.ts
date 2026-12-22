@@ -1,5 +1,5 @@
 import './style.css';
-import { ANGLE_KEYS, BASE_KEYS, DERIVED_KEYS, RIM_SIZES, field, type FieldKey } from './geometry';
+import { ANGLE_KEYS, BASE_KEYS, DERIVED_KEYS, MODELS, RIM_SIZES, field, modelIndex, type FieldKey } from './geometry';
 import { conflicts, riderFrom } from './fit';
 import { helpHtml } from './help';
 import { BAR_LIMITS, BAR_PRESETS, BAR_STYLES, COCKPIT_LIMITS, DEFAULT_COCKPIT, buildModel, type BarDims, type BarStyle, type Cockpit, type Part } from './model3d';
@@ -158,6 +158,7 @@ function edit(key: FieldKey, value: number) {
 
 function update() {
   issues = state.rider ? conflicts(state.base, state.rider) : new Map();
+  modelSelect.value = String(modelIndex(state.base));
   hideSvgTip(); // render() below drops the hovered/focused label without pointerout/focusout
   for (const [key, r] of rows) {
     r.input.value = String(+field(state.base, key).toFixed(1)); // select: rim is always a listed value
@@ -172,6 +173,19 @@ function update() {
   if (state.view === '3d') scene?.update(model());
   history.replaceState(null, '', encode(state));
 }
+
+const modelFs = document.createElement('fieldset');
+modelFs.innerHTML = `<legend>Model</legend>
+  <div class="row model"><select aria-label="Model"><option value="-1" disabled hidden>Своя геометрия</option>${MODELS.map((m, i) => `<option value="${i}">${m.name}</option>`).join('')}</select></div>`;
+form.append(modelFs);
+const modelSelect = modelFs.querySelector('select')!;
+modelSelect.addEventListener('change', () => {
+  history.pushState(null, '', location.hash); // browser Back restores the geometry and locks this replaces
+  state.base = { ...MODELS[Number(modelSelect.value)]!.base };
+  state.locks.clear();
+  for (const r of rows.values()) r.error.textContent = '';
+  update();
+});
 
 const riderFs = document.createElement('fieldset');
 riderFs.className = 'rider';

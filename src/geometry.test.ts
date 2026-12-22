@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULTS, RIM_SIZES, derived, field, isValid, points, type Base } from './geometry';
+import { DEFAULTS, MODELS, modelIndex, RIM_SIZES, derived, field, isValid, points, type Base } from './geometry';
 import { ROAD } from './testing';
 
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -111,5 +111,19 @@ describe('top tube joint', () => {
   it('must stay on the seat tube', () => {
     expect(isValid({ ...ROAD, topTubeDrop: -1 })).toBe(false);
     expect(isValid({ ...ROAD, topTubeDrop: 520 })).toBe(false);
+  });
+});
+
+describe('models', () => {
+  it.each(MODELS.map((m, i) => [m.name, m.base, i] as const))('%s is valid and recognised by its geometry', (_, base, i) => {
+    expect(isValid(base)).toBe(true);
+    expect(modelIndex({ ...base })).toBe(i);
+    expect(modelIndex({ ...base, stack: base.stack + 1 })).toBe(-1);
+  });
+  it('Surly Krampus M matches its published chart', () => {
+    const d = derived(MODELS.find((m) => m.name.startsWith('Surly Krampus'))!.base);
+    expect(Math.abs(d.effectiveTopTube - 610)).toBeLessThan(1);
+    expect(Math.abs(d.wheelbase - 1113)).toBeLessThan(1);
+    expect(Math.abs(d.forkLength - 483)).toBeLessThan(1);
   });
 });

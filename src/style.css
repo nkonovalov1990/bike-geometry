@@ -44,6 +44,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 syste
 fieldset { margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 legend { font-weight: 600; padding: 0 4px; }
 .row { position: relative; display: grid; grid-template-columns: 1fr 120px auto; gap: 4px 8px; align-items: center; padding: 3px 0; }
+.row.model { grid-template-columns: 1fr; }
 .row input[type='number'], .row select { width: 100%; padding: 4px 6px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
 .row :disabled { opacity: 0.6; }
 .row label { cursor: help; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
