@@ -13,8 +13,8 @@ export function solve(base: Base, edit: { key: FieldKey; value: number }, locks:
   const vars = SOLVABLE.filter((k) => k !== edit.key && !locks.has(k));
   const targets: [FieldKey, number][] = DERIVED_KEYS.filter((k) => k !== edit.key && locks.has(k)).map((k) => [k, field(base, k)]);
   if (!isBaseKey(edit.key)) targets.push([edit.key, edit.value]);
-  if (targets.length > vars.length) return { ok: false, error: 'overconstrained' };
 
+  let dropped = false;
   const residual = (x: Base) => targets.map(([k, v]) => field(x, k) - v);
   for (let iter = 0; iter <= 30; iter++) {
     const r = residual(b);
@@ -32,14 +32,35 @@ export function solve(base: Base, edit: { key: FieldKey; value: number }, locks:
       });
     });
     // Min-norm Gauss-Newton step: dx = Jᵀ (J Jᵀ)⁻¹ (−r)
-    const JJt = J.map((ri) => J.map((rj) => ri.reduce((s, v, k) => s + v * rj[k], 0)));
-    const y = solveLinear(JJt, r.map((v) => -v));
+    // Rows that depend on earlier ones are left out: consistent locks converge without them, conflicting ones never do.
+    const keep = independentRows(J);
+    dropped = keep.length < J.length;
+    const K = keep.map((i) => J[i]);
+    const y = solveLinear(K.map((ri) => K.map((rj) => dot(ri, rj))), keep.map((i) => -r[i]));
     if (!y) return { ok: false, error: 'overconstrained' };
     const next = { ...b };
-    vars.forEach((k, j) => (next[k] += J.reduce((s, row, i) => s + row[j] * y[i], 0) / scale(k)));
+    vars.forEach((k, j) => (next[k] += K.reduce((s, row, i) => s + row[j] * y[i], 0) / scale(k)));
     b = next;
   }
-  return { ok: false, error: 'unreachable' };
+  return { ok: false, error: dropped ? 'overconstrained' : 'unreachable' };
+}
+
+const dot = (a: number[], b: number[]) => a.reduce((s, v, i) => s + v * b[i], 0);
+
+// Indices of linearly independent rows (Gram-Schmidt), earlier rows first.
+function independentRows(J: number[][]): number[] {
+  const basis: number[][] = [];
+  return J.flatMap((row, i) => {
+    let v = row;
+    for (const q of basis) {
+      const c = dot(v, q);
+      v = v.map((x, j) => x - c * q[j]);
+    }
+    const n = Math.sqrt(dot(v, v));
+    if (n <= 1e-6 * Math.sqrt(dot(row, row))) return [];
+    basis.push(v.map((x) => x / n));
+    return [i];
+  });
 }
 
 // Gaussian elimination with partial pivoting; null when the matrix is singular.

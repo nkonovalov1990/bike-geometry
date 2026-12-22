@@ -30,7 +30,7 @@ export const BAR_LIMITS: Record<BarStyle, Partial<Record<keyof BarDims, readonly
   flat: { width: [560, 760], backsweep: [0, 20] },
   riser: { width: [720, 820], rise: [0, 60], backsweep: [0, 20], upsweep: [0, 10] },
 };
-export const DEFAULT_COCKPIT: Cockpit = { bar: 'road', dims: BAR_PRESETS.road, spacers: 20, stemLength: 100, stemAngle: -6 };
+export const DEFAULT_COCKPIT: Cockpit = { bar: 'flat', dims: BAR_PRESETS.flat, spacers: 20, stemLength: 100, stemAngle: -6 };
 export const COCKPIT_LIMITS = { spacers: [0, 60], stemLength: [60, 140], stemAngle: [-17, 17] } as const;
 
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -81,11 +81,11 @@ export function buildModel(b: Base, rider?: Rider, cockpit: Cockpit = DEFAULT_CO
 
   // Frame
   tube('headTube', [v(p.htTop), v(p.htBottom)], [20, 25]);
-  tube('topTube', [v(p.seatTop), v(p.htTop)], [17, 17]);
+  tube('topTube', [v(p.topTubeJoint), v(p.htTop)], [17, 17]);
   tube('downTube', [v(p.bb), v(p.htBottom)], [24, 24]);
   tube('seatTube', [v(p.bb), v(p.seatTop)], [16, 16]);
   tube('bbShell', [[0, 0, -34], [0, 0, 34]], [23, 23]);
-  const junction = onSeat(b.seatTube - 40);
+  const junction = onSeat(b.seatTube - Math.max(40, b.topTubeDrop));
   for (const [side, z] of [['R', 1], ['L', -1]] as const) {
     tube(`chainstay${side}`, [v(p.rearAxle, 67 * z), [0, 0, 35 * z]], [11, 8]);
     tube(`seatstay${side}`, [v(p.rearAxle, 67 * z), v(junction, 10 * z)], [8, 8]);

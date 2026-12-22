@@ -17,7 +17,7 @@ describe('fit', () => {
   });
   it('standover conflict for a 160 cm rider', () => {
     const c = conflicts(ROAD, { height: 160 });
-    expect(c.get('standover')).toMatch(/^Зазор над рамой -46 мм — нужно не меньше 20 мм$/);
+    expect(c.get('standover')).toMatch(/^Зазор над рамой -33 мм — нужно не меньше 20 мм$/);
   });
   it('envelope conflict when a frame is too small for 195 cm', () => {
     expect(conflicts(ROAD, { height: 195 }).get('stack')).toBe('Stack 560 — меньше любой нормы для роста 195 см (≥ 571)');

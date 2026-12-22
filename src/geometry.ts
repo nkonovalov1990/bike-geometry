@@ -1,4 +1,4 @@
-export const BASE_KEYS = ['stack', 'reach', 'headAngle', 'seatAngle', 'headTube', 'chainstay', 'bbDrop', 'forkOffset', 'lowerStack', 'seatTube', 'rimFront', 'rimRear', 'tireFront', 'tireRear'] as const;
+export const BASE_KEYS = ['stack', 'reach', 'headAngle', 'seatAngle', 'headTube', 'chainstay', 'bbDrop', 'forkOffset', 'lowerStack', 'seatTube', 'topTubeDrop', 'rimFront', 'rimRear', 'tireFront', 'tireRear'] as const;
 export const DERIVED_KEYS = ['forkLength', 'trail', 'wheelbase', 'totalLength', 'frontCenter', 'bbHeight', 'chainstayAngle', 'effectiveTopTube', 'topTubeAngle', 'standover'] as const;
 export type BaseKey = (typeof BASE_KEYS)[number];
 export type DerivedKey = (typeof DERIVED_KEYS)[number];
@@ -10,16 +10,19 @@ export type Pt = { x: number; y: number };
 export const SOLVABLE: readonly BaseKey[] = ['stack', 'reach', 'headAngle', 'seatAngle', 'headTube', 'chainstay', 'bbDrop', 'forkOffset', 'seatTube'];
 export const ANGLE_KEYS: ReadonlySet<FieldKey> = new Set<FieldKey>(['headAngle', 'seatAngle', 'chainstayAngle', 'topTubeAngle']);
 
-// Kona Dew Deluxe, size L (published chart; 650b × 47 mm as specced, lower stack 4 gives its 410 fork).
+// Kona Dew Deluxe, size L (published chart; 650b × 47 mm as specced, lower stack 4 gives its 410 fork,
+// top tube drop 60 its 757 standover).
 export const DEFAULTS: Base = {
   stack: 644, reach: 439, headAngle: 70, seatAngle: 73, headTube: 215, chainstay: 450,
-  bbDrop: 70, forkOffset: 50, lowerStack: 4, seatTube: 520, rimFront: 584, rimRear: 584, tireFront: 47, tireRear: 47,
+  bbDrop: 70, forkOffset: 50, lowerStack: 4, seatTube: 520, topTubeDrop: 60, rimFront: 584, rimRear: 584, tireFront: 47, tireRear: 47,
 };
 
 // ISO bead seat diameters for common wheel sizes.
 export const RIM_SIZES: readonly { bsd: number; label: string }[] = [
   { bsd: 305, label: '16″' },
+  { bsd: 349, label: '16″' },
   { bsd: 406, label: '20″' },
+  { bsd: 451, label: '20″' },
   { bsd: 507, label: '24″' },
   { bsd: 559, label: '26″' },
   { bsd: 584, label: '27,5″' },
@@ -48,6 +51,8 @@ export function points(b: Base) {
   const fr = frontRadius(b), rr = rearRadius(b);
   const groundY = b.bbDrop - rr;
   const foot = along(axisToAxle(b));
+  const onSeat = (d: number): Pt => ({ x: -d * Math.cos(s), y: d * Math.sin(s) });
+  const topTubeJoint = onSeat(b.seatTube - b.topTubeDrop);
   return {
     bb: { x: 0, y: 0 },
     htTop: along(0),
@@ -56,7 +61,9 @@ export function points(b: Base) {
     frontAxle: { x: foot.x + b.forkOffset * Math.sin(a), y: b.bbDrop + fr - rr },
     rearAxle: { x: -Math.sqrt(b.chainstay ** 2 - b.bbDrop ** 2), y: b.bbDrop },
     axisGround: along((b.stack - groundY) / Math.sin(a)),
-    seatTop: { x: -b.seatTube * Math.cos(s), y: b.seatTube * Math.sin(s) },
+    seatTop: onSeat(b.seatTube),
+    topTubeJoint, // where the top tube meets the seat tube
+    standoverTop: { x: 0, y: b.stack - (b.reach * (b.stack - topTubeJoint.y)) / (b.reach - topTubeJoint.x) }, // top tube above the BB, where the rider stands
     groundY,
     frontRadius: fr,
     rearRadius: rr,
@@ -74,8 +81,8 @@ export function derived(b: Base): Record<DerivedKey, number> {
     bbHeight: p.rearRadius - b.bbDrop,
     chainstayAngle: (Math.asin(b.bbDrop / b.chainstay) * 180) / Math.PI,
     effectiveTopTube: b.reach + b.stack / Math.tan(rad(b.seatAngle)),
-    topTubeAngle: (Math.atan2(p.htTop.y - p.seatTop.y, p.htTop.x - p.seatTop.x) * 180) / Math.PI,
-    standover: (p.seatTop.y + p.htTop.y) / 2 - p.groundY,
+    topTubeAngle: (Math.atan2(p.htTop.y - p.topTubeJoint.y, p.htTop.x - p.topTubeJoint.x) * 180) / Math.PI,
+    standover: p.standoverTop.y - p.groundY,
   };
 }
 
@@ -85,6 +92,7 @@ export function isValid(b: Base): boolean {
   if (!BASE_KEYS.every((k) => Number.isFinite(b[k]))) return false;
   if (![b.headAngle, b.seatAngle].every((a) => a > 45 && a <= 90)) return false;
   if (![b.headTube, b.chainstay, b.seatTube, b.rimFront, b.rimRear, b.tireFront, b.tireRear].every((v) => v > 0)) return false;
+  if (b.topTubeDrop < 0 || b.topTubeDrop >= b.seatTube) return false;
   if (b.chainstay <= Math.abs(b.bbDrop)) return false;
   const d = derived(b);
   return DERIVED_KEYS.every((k) => Number.isFinite(d[k])) && d.forkLength > 0 && d.bbHeight > 0;

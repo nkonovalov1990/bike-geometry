@@ -30,7 +30,9 @@ export function decode(hash: string): State {
     const raw = p.get(k)?.trim();
     return raw ? Number(raw) : NaN;
   };
-  const base = { ...DEFAULTS };
+  // Links made before topTubeDrop existed meant a joint at the seat tube top and, with no `bar`, a road bar.
+  const legacy = p.has('stack') && !p.has('topTubeDrop');
+  const base = { ...DEFAULTS, ...(legacy && { topTubeDrop: 0 }) };
   for (const k of BASE_KEYS) {
     const v = num(k);
     if (Number.isFinite(v) && (!k.startsWith('rim') || RIM_SIZES.some((r) => r.bsd === v))) base[k] = v;
@@ -42,7 +44,7 @@ export function decode(hash: string): State {
     const [lo, hi] = COCKPIT_LIMITS[k];
     return Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v / step) * step : fallback;
   };
-  const bar = BAR_STYLES.find((x) => x === p.get('bar')) ?? DEFAULT_COCKPIT.bar;
+  const bar = BAR_STYLES.find((x) => x === p.get('bar')) ?? (legacy && !p.has('bar') ? 'road' : DEFAULT_COCKPIT.bar);
   const dims = { ...BAR_PRESETS[bar] };
   for (const [k, [lo, hi]] of Object.entries(BAR_LIMITS[bar]) as [keyof BarDims, readonly [number, number]][]) {
     const v = num(DIM_KEYS[k]);

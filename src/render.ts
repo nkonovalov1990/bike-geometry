@@ -50,9 +50,9 @@ export function render(svg: SVGSVGElement, b: Base, warn: ReadonlySet<FieldKey> 
     line(p.htTop, p.axisGround, 'axis'),
     line(p.axisGround, ground(p.frontAxle.x), 'trail'),
     line(p.rearAxle, p.bb, 'tube'),
-    line(p.rearAxle, p.seatTop, 'tube'),
+    line(p.rearAxle, p.topTubeJoint, 'tube'),
     line(p.bb, p.seatTop, 'tube'),
-    line(p.seatTop, p.htTop, 'tube'),
+    line(p.topTubeJoint, p.htTop, 'tube'),
     line(p.bb, p.htBottom, 'tube'),
     line(p.htTop, p.htBottom, 'tube'),
     line(p.htBottom, p.crown, 'fork'),
@@ -68,8 +68,8 @@ export function render(svg: SVGSVGElement, b: Base, warn: ReadonlySet<FieldKey> 
     text({ x: (p.axisGround.x + p.frontAxle.x) / 2, y: p.groundY - 35 }, `Trail ${num(d.trail)}`, 'middle', 'trail'),
     dim({ x: 40, y: p.groundY }, { x: 40, y: 0 }, `BB Height ${num(d.bbHeight)}`, { x: 60, y: p.groundY / 2 }, 'start', 'bbHeight'),
     ext(p.rearAxle, { x: p.rearAxle.x + 170, y: p.rearAxle.y }), arc(p.rearAxle, 130, 0, -d.chainstayAngle), (() => { const csAt = polar(p.rearAxle, 200, -d.chainstayAngle); return text({ x: csAt.x, y: csAt.y - 45 }, `${num(d.chainstayAngle)}°`, 'middle', 'chainstayAngle'); })(),
-    ext(p.seatTop, { x: p.seatTop.x + 170, y: p.seatTop.y }), arc(p.seatTop, 120, 0, d.topTubeAngle), (() => { const ttAt = polar(p.seatTop, 160, 0); return text({ x: ttAt.x, y: ttAt.y - 40 }, `${num(d.topTubeAngle)}°`, 'middle', 'topTubeAngle'); })(),
-    (() => { const mid = { x: (p.seatTop.x + p.htTop.x) / 2, y: (p.seatTop.y + p.htTop.y) / 2 }; return dim({ x: mid.x, y: p.groundY }, mid, `Standover ${num(d.standover)}`, { x: mid.x + 20, y: (p.groundY + mid.y) / 2 }, 'start', 'standover'); })(),
+    ext(p.topTubeJoint, { x: p.topTubeJoint.x + 170, y: p.topTubeJoint.y }), arc(p.topTubeJoint, 120, 0, d.topTubeAngle), (() => { const ttAt = polar(p.topTubeJoint, 160, 0); return text({ x: ttAt.x, y: ttAt.y - 40 }, `${num(d.topTubeAngle)}°`, 'middle', 'topTubeAngle'); })(),
+    dim(ground(0), p.standoverTop, `Standover ${num(d.standover)}`, { x: 20, y: 0.65 * p.standoverTop.y }, 'start', 'standover'),
     dim({ x: p.rearAxle.x, y: wbY }, { x: p.frontAxle.x, y: wbY }, `Wheelbase ${num(d.wheelbase)}`, { x: d.wheelbase / 2 + p.rearAxle.x, y: wbY + 15 }, 'middle', 'wheelbase'),
     dim({ x: rearEdge.x, y: tlY }, { x: frontEdge.x, y: tlY }, `Length ${num(d.totalLength)}`, { x: (rearEdge.x + frontEdge.x) / 2, y: tlY + 15 }, 'middle', 'totalLength'),
     '</g>',
@@ -86,7 +86,6 @@ export function segments(b: Base, k: FieldKey): Shape[] {
   const u = { x: Math.cos((b.headAngle * Math.PI) / 180), y: -Math.sin((b.headAngle * Math.PI) / 180) };
   const t = (p.frontAxle.x - p.htTop.x) * u.x + (p.frontAxle.y - p.htTop.y) * u.y;
   const foot = { x: p.htTop.x + t * u.x, y: p.htTop.y + t * u.y }; // front axle projected on the steering axis
-  const mid = { x: (p.seatTop.x + p.htTop.x) / 2, y: (p.seatTop.y + p.htTop.y) / 2 };
   const map: Record<FieldKey, Shape[]> = {
     stack: [L({ x: p.htTop.x, y: 0 }, p.htTop)],
     reach: [L({ x: 0, y: p.htTop.y }, p.htTop)],
@@ -98,6 +97,7 @@ export function segments(b: Base, k: FieldKey): Shape[] {
     forkOffset: [L(foot, p.frontAxle)],
     lowerStack: [L(p.htBottom, p.crown)],
     seatTube: [L(p.bb, p.seatTop)],
+    topTubeDrop: [L(p.topTubeJoint, p.seatTop)],
     rimFront: [{ circle: [p.frontAxle, b.rimFront / 2] }],
     rimRear: [{ circle: [p.rearAxle, b.rimRear / 2] }],
     tireFront: [{ circle: [p.frontAxle, p.frontRadius] }],
@@ -110,8 +110,8 @@ export function segments(b: Base, k: FieldKey): Shape[] {
     bbHeight: [L(g(0), p.bb)],
     chainstayAngle: [L(p.rearAxle, p.bb)],
     effectiveTopTube: [L({ x: -p.htTop.y / Math.tan((b.seatAngle * Math.PI) / 180), y: p.htTop.y }, p.htTop)],
-    topTubeAngle: [L(p.seatTop, p.htTop)],
-    standover: [L(g(mid.x), mid)],
+    topTubeAngle: [L(p.topTubeJoint, p.htTop)],
+    standover: [L(g(0), p.standoverTop)],
   };
   return map[k];
 }

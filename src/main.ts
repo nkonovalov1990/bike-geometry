@@ -19,6 +19,7 @@ const LABELS: Record<FieldKey, string> = {
   forkOffset: 'Fork Offset (mm)',
   lowerStack: 'Lower Headset Stack (mm)',
   seatTube: 'Seat Tube Length (mm)',
+  topTubeDrop: 'Top Tube Joint Drop (mm)',
   rimFront: 'Front Rim BSD (mm)',
   rimRear: 'Rear Rim BSD (mm)',
   tireFront: 'Front Tire Width (mm)',
@@ -175,14 +176,18 @@ function update() {
 const riderFs = document.createElement('fieldset');
 riderFs.className = 'rider';
 riderFs.innerHTML = `<legend>Rider</legend>
-  <div class="row"><label for="r-height">Height (cm)</label><input id="r-height" type="number" step="1" min="100" max="230" placeholder="—"></div>
-  <div class="row"><label for="r-inseam">Inseam (cm)</label><input id="r-inseam" type="number" step="0.5" min="40" max="120" placeholder="оценка"></div>`;
+  <div class="row"><label for="r-height">Height (cm)</label><input id="r-height" type="number" step="1" min="100" max="230" placeholder="—"><p class="error" role="alert"></p></div>
+  <div class="row"><label for="r-inseam">Inseam (cm)</label><input id="r-inseam" type="number" step="0.5" min="40" max="120" placeholder="оценка"><p class="error" role="alert"></p></div>`;
 form.append(riderFs);
 const heightInput = riderFs.querySelector<HTMLInputElement>('#r-height')!;
 const inseamInput = riderFs.querySelector<HTMLInputElement>('#r-inseam')!;
 heightInput.value = state.rider ? String(state.rider.height) : '';
 inseamInput.value = state.rider?.inseam !== undefined ? String(state.rider.inseam) : '';
 for (const el of [heightInput, inseamInput]) el.addEventListener('change', () => {
+  const say = (input: HTMLInputElement, msg: string) => (input.closest('.row')!.querySelector('.error')!.textContent = msg);
+  const bad = (input: HTMLInputElement) => input.validity.badInput || input.validity.rangeUnderflow || input.validity.rangeOverflow;
+  say(heightInput, bad(heightInput) ? 'Рост — от 100 до 230 см' : !heightInput.value && inseamInput.value ? 'Укажите рост — без него длина ног не учитывается' : '');
+  say(inseamInput, bad(inseamInput) ? 'Длина ног — от 40 до 120 см' : '');
   state.rider = riderFrom(heightInput.valueAsNumber, inseamInput.valueAsNumber);
   update();
 });

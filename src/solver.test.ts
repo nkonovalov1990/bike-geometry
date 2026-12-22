@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SOLVABLE, derived, type Base, type FieldKey } from './geometry';
+import { SOLVABLE, derived, field, type Base, type FieldKey } from './geometry';
 import { ROAD } from './testing';
 import { solve, solveLinear, type SolveResult } from './solver';
 
@@ -84,6 +84,20 @@ describe('solve', () => {
 
   it('overconstrained when every solvable param is locked', () => {
     expect(solve(ROAD, { key: 'trail', value: 60 }, new Set(SOLVABLE))).toEqual({ ok: false, error: 'overconstrained' });
+  });
+
+  it.each<[string, FieldKey, number, FieldKey[]]>([
+    ['wheelbase + total length', 'reach', 400, ['wheelbase', 'totalLength']],
+    ['chainstay angle fixed by its own locked inputs', 'headAngle', 71, ['trail', 'chainstayAngle', 'chainstay', 'bbDrop']],
+    ['wheelbase + front center, rear end locked', 'headAngle', 72, ['chainstay', 'bbDrop', 'wheelbase', 'frontCenter']],
+  ])('dependent but consistent locks still solve: %s', (_, key, value, l) => {
+    const b = ok(solve(ROAD, { key, value }, locks(...l)));
+    for (const k of l) expect(field(b, k)).toBeCloseTo(field(ROAD, k), 5);
+    expect(field(b, key)).toBeCloseTo(value, 5);
+  });
+
+  it('overconstrained when a derived edit contradicts a lock', () => {
+    expect(solve(ROAD, { key: 'totalLength', value: 1700 }, locks('wheelbase'))).toEqual({ ok: false, error: 'overconstrained' });
   });
 
   it('unreachable when only chainstay is free and wheelbase < frontCenter', () => {

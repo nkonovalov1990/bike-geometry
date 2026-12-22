@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RIM_SIZES, derived, field, isValid, points, type Base } from './geometry';
+import { DEFAULTS, RIM_SIZES, derived, field, isValid, points, type Base } from './geometry';
 import { ROAD } from './testing';
 
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -16,7 +16,7 @@ describe('derived', () => {
     expect(d.effectiveTopTube).toBeCloseTo(550.880, 2);
     expect(d.chainstayAngle).toBeCloseTo(9.830, 3);
     expect(d.topTubeAngle).toBeCloseTo(6.577, 3);
-    expect(d.standover).toBeCloseTo(798.3, 1);
+    expect(d.standover).toBeCloseTo(784.6, 1); // 560 − 385·tan(6.577°) + 269
   });
 
   it('agrees with the textbook trail formula', () => {
@@ -96,5 +96,20 @@ describe('separate wheels', () => {
     expect(d.trail).toBeCloseTo(derived(ROAD).trail, 9);
     expect(d.totalLength).toBeCloseTo(d.wheelbase + 339 + 320, 9);
     expect(isValid(b)).toBe(true);
+  });
+});
+
+describe('top tube joint', () => {
+  it('the default bike matches its published 757 mm standover', () => {
+    expect(Math.abs(derived(DEFAULTS).standover - 757)).toBeLessThan(2);
+  });
+  it('a lower joint lowers standover and steepens the top tube', () => {
+    const low = derived({ ...ROAD, topTubeDrop: 80 }), top = derived(ROAD);
+    expect(low.standover).toBeLessThan(top.standover);
+    expect(low.topTubeAngle).toBeGreaterThan(top.topTubeAngle);
+  });
+  it('must stay on the seat tube', () => {
+    expect(isValid({ ...ROAD, topTubeDrop: -1 })).toBe(false);
+    expect(isValid({ ...ROAD, topTubeDrop: 520 })).toBe(false);
   });
 });

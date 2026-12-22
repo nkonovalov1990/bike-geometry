@@ -16,7 +16,16 @@ describe('url', () => {
   });
 
   it('garbage values are ignored, valid ones applied', () => {
-    expect(decode('#stack=abc&reach=400&tireFront=').base).toEqual({ ...DEFAULTS, reach: 400 });
+    expect(decode('#stack=abc&reach=400&tireFront=').base).toEqual({ ...DEFAULTS, reach: 400, topTubeDrop: 0 });
+  });
+
+  it('links from before topTubeDrop keep their frame and road bar', () => {
+    const old = decode('#stack=560&reach=385&seatTube=520');
+    expect(old.base.topTubeDrop).toBe(0);
+    expect(old.cockpit?.bar).toBe('road');
+    expect(decode(encode(old))).toEqual(old);
+    expect(decode('#stack=560&bar=riser').cockpit?.bar).toBe('riser');
+    expect(decode(encode(decode(''))).cockpit).toBeUndefined();
   });
 
   it('invalid geometry falls back to defaults entirely', () => {
@@ -60,9 +69,9 @@ describe('url', () => {
   it('round-trips a non-default cockpit, only differing fields in the hash', () => {
     const s: State = { base: { ...DEFAULTS }, locks: new Set<FieldKey>(), cockpit: { bar: 'riser', dims: { ...BAR_PRESETS.riser, rise: 40, width: 800 }, spacers: 35, stemLength: 90, stemAngle: 12 } };
     expect(decode(encode(s))).toEqual(s);
-    const part: State = { ...s, cockpit: { ...DEFAULT_COCKPIT, bar: 'flat', dims: BAR_PRESETS.flat } };
+    const part: State = { ...s, cockpit: { ...DEFAULT_COCKPIT, bar: 'road', dims: BAR_PRESETS.road } };
     const hash = encode(part);
-    expect(hash).toContain('bar=flat');
+    expect(hash).toContain('bar=road');
     expect(hash).not.toMatch(/spacers|stem|barWidth/);
     expect(decode(hash)).toEqual(part);
   });
@@ -76,10 +85,10 @@ describe('url', () => {
   });
 
   it('bar dims: only non-preset values are written; out-of-limit ones fall back to the style preset', () => {
-    const hash = encode({ base: { ...DEFAULTS }, locks: new Set(), cockpit: { ...DEFAULT_COCKPIT, dims: { ...BAR_PRESETS.road, drop: 140 } } });
+    const hash = encode({ base: { ...DEFAULTS }, locks: new Set(), cockpit: { ...DEFAULT_COCKPIT, bar: 'road', dims: { ...BAR_PRESETS.road, drop: 140 } } });
     expect(hash).toContain('barDrop=140');
     expect(hash).not.toContain('barWidth');
-    expect(decode('#bar=flat&barWidth=900&barBack=25&barRise=10').cockpit).toEqual({ ...DEFAULT_COCKPIT, bar: 'flat', dims: BAR_PRESETS.flat });
+    expect(decode('#bar=flat&barWidth=900&barBack=25&barRise=10').cockpit).toBeUndefined();
     expect(decode('#bar=riser&barWidth=800&barUp=3').cockpit?.dims).toEqual({ ...BAR_PRESETS.riser, width: 800, upsweep: 3 });
     expect(decode('#barDrop=90&barFlare=40').cockpit).toBeUndefined();
   });
