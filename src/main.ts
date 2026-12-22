@@ -202,7 +202,6 @@ cockpitFs.innerHTML = `<legend>Cockpit (3D)</legend>
   <div class="row"><label for="c-bar">Handlebar</label><select id="c-bar">${BAR_STYLES.map((b) => `<option value="${b}">${BAR_LABELS[b]}</option>`).join('')}</select></div>
   <div id="c-dims"></div>
   ${num('c-spacers', 'Spacers (mm)', COCKPIT_LIMITS.spacers, 5)}${num('c-stem', 'Stem Length (mm)', COCKPIT_LIMITS.stemLength, 10)}${num('c-angle', 'Stem Angle (°)', COCKPIT_LIMITS.stemAngle, 1)}`;
-form.append(cockpitFs);
 const cInputs = {
   bar: cockpitFs.querySelector<HTMLSelectElement>('#c-bar')!,
   spacers: cockpitFs.querySelector<HTMLInputElement>('#c-spacers')!,
@@ -254,6 +253,7 @@ cInputs.bar.addEventListener('change', () => commitCockpit(true));
 for (const el of [cInputs.spacers, cInputs.stemLength, cInputs.stemAngle]) el.addEventListener('change', () => commitCockpit());
 group('Frame', BASE_KEYS);
 group('Calculated', DERIVED_KEYS);
+form.append(cockpitFs); // last: it only affects the 3D view
 form.addEventListener('submit', (e) => e.preventDefault());
 window.addEventListener('hashchange', () => location.reload());
 

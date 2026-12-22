@@ -56,6 +56,7 @@ legend { font-weight: 600; padding: 0 4px; }
 .tip ul { padding: 0; list-style: none; color: var(--ink-2); }
 .error { grid-column: 1 / -1; margin: 0; color: var(--danger); font-size: 12px; }
 .error:empty { display: none; }
+.stage { display: contents; }
 .view { position: sticky; top: 16px; }
 .view-tabs { display: inline-flex; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .view-tabs button { padding: 4px 14px; font: inherit; color: var(--ink); background: var(--panel); border: 0; cursor: pointer; }
@@ -125,6 +126,16 @@ legend { font-weight: 600; padding: 0 4px; }
 .character .warnline { color: var(--warn); font-weight: 600; }
 @media (max-width: 1300px) {
   .app { grid-template-columns: 400px 1fr; }
+}
+/* Two columns: the drawing stays pinned and the character panel scrolls under it. */
+@media (min-width: 761px) and (max-width: 1300px) {
+  .stage { display: block; align-self: stretch; min-width: 0; }
+  .view { top: 0; z-index: 1; margin-top: -16px; padding: 16px 0; background: var(--bg); }
+  .drawing, .scene3d { display: block; max-height: 60vh; }
+  .scene3d[hidden] { display: none; }
+  .character { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); column-gap: 32px; }
+  .character > :not(.scale) { grid-column: 1 / -1; }
+  .radar { max-width: 420px; margin-inline: auto; }
 }
 @media (max-width: 760px) {
   .app { grid-template-columns: 1fr; }
