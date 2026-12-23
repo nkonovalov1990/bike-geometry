@@ -3,7 +3,7 @@ import { riderFrom, type Rider } from './fit';
 import { BAR_LIMITS, BAR_PRESETS, BAR_STYLES, COCKPIT_LIMITS, DEFAULT_COCKPIT, type BarDims, type Cockpit } from './model3d';
 
 const DIM_KEYS: Record<keyof BarDims, string> = { width: 'barWidth', reach: 'barReach', drop: 'barDrop', flare: 'barFlare', rise: 'barRise', backsweep: 'barBack', upsweep: 'barUp' };
-export type State = { base: Base; locks: Set<FieldKey>; rider?: Rider; cockpit?: Cockpit; view?: '3d' };
+export type State = { base: Base; locks: Set<FieldKey>; rider?: Rider; cockpit?: Cockpit; color?: string; view?: '3d' }; // color: frame, #rrggbb; the theme's own when absent
 
 // Full precision on purpose: rounding would make locked derived fields drift after reload.
 export function encode(s: State): string {
@@ -20,6 +20,7 @@ export function encode(s: State): string {
   if (c && c.spacers !== DEFAULT_COCKPIT.spacers) p.set('spacers', String(c.spacers));
   if (c && c.stemLength !== DEFAULT_COCKPIT.stemLength) p.set('stem', String(c.stemLength));
   if (c && c.stemAngle !== DEFAULT_COCKPIT.stemAngle) p.set('stemAngle', String(c.stemAngle));
+  if (s.color) p.set('color', s.color.slice(1));
   if (s.view) p.set('view', s.view);
   return `#${p}`;
 }
@@ -57,11 +58,13 @@ export function decode(hash: string): State {
     stemLength: inRange('stemLength', DEFAULT_COCKPIT.stemLength),
     stemAngle: inRange('stemAngle', DEFAULT_COCKPIT.stemAngle),
   };
+  const color = p.get('color') ?? '';
   return {
     base: isValid(base) ? base : { ...DEFAULTS },
     locks,
     ...(rider && { rider }),
     ...((Object.keys(cockpit) as (keyof Cockpit)[]).some((k) => (k === 'dims' ? JSON.stringify(cockpit.dims) !== JSON.stringify(DEFAULT_COCKPIT.dims) : cockpit[k] !== DEFAULT_COCKPIT[k])) && { cockpit }),
+    ...(/^[0-9a-f]{6}$/i.test(color) && { color: `#${color.toLowerCase()}` }),
     ...(p.get('view') === '3d' && { view: '3d' as const }),
   };
 }

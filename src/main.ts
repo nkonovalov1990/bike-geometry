@@ -1,10 +1,11 @@
 import './style.css';
-import { ANGLE_KEYS, BASE_KEYS, DERIVED_KEYS, MODELS, RIM_SIZES, field, modelIndex, type FieldKey } from './geometry';
+import { ANGLE_KEYS, BASE_KEYS, DERIVED_KEYS, MODELS, RIM_SIZES, field, modelIndex, type Base, type FieldKey } from './geometry';
 import { conflicts, riderFrom } from './fit';
 import { helpHtml } from './help';
 import { BAR_LIMITS, BAR_PRESETS, BAR_STYLES, COCKPIT_LIMITS, DEFAULT_COCKPIT, buildModel, type BarDims, type BarStyle, type Cockpit, type Part } from './model3d';
 import { ARCHETYPES, metrics, nearest, scalePos, toeClearance, type Archetype, type Metric } from './character';
 import { highlight, render } from './render';
+import { randomBike } from './random';
 import { solve, type SolveError } from './solver';
 import { decode, encode } from './url';
 
@@ -184,16 +185,42 @@ function update() {
 }
 
 const modelFs = document.createElement('fieldset');
+modelFs.className = 'rider';
 modelFs.innerHTML = `<legend>Model</legend>
-  <div class="row model"><select aria-label="Model"><option value="-1" disabled hidden>Своя геометрия</option>${MODELS.map((m, i) => `<option value="${i}">${m.name}</option>`).join('')}</select></div>`;
+  <div class="row model"><select aria-label="Model"><option value="-1" disabled hidden>Своя геометрия</option>${MODELS.map((m, i) => `<option value="${i}">${m.name}</option>`).join('')}</select></div>
+  <div class="row"><label for="m-color">Frame Color</label><input id="m-color" type="color"></div>
+  <button type="button" class="random">Случайный велосипед</button>`;
 form.append(modelFs);
 const modelSelect = modelFs.querySelector('select')!;
-modelSelect.addEventListener('change', () => {
-  history.pushState(null, '', location.hash); // browser Back restores the geometry and locks this replaces
-  state.base = { ...MODELS[Number(modelSelect.value)]!.base };
+const replaceBike = (base: Base) => {
+  history.pushState(null, '', location.hash); // browser Back restores the bike and locks this replaces
+  state.base = { ...base };
   state.locks.clear();
   for (const r of rows.values()) r.error.textContent = '';
   update();
+};
+modelSelect.addEventListener('change', () => replaceBike(MODELS[Number(modelSelect.value)]!.base));
+
+const colorInput = modelFs.querySelector<HTMLInputElement>('#m-color')!;
+const root = document.documentElement;
+const showColor = () => { // the drawing and the 3D view both follow --frame
+  if (state.color) root.style.setProperty('--frame', state.color);
+  colorInput.value = getComputedStyle(root).getPropertyValue('--frame').trim();
+};
+showColor();
+colorInput.addEventListener('input', () => root.style.setProperty('--frame', colorInput.value)); // live while dragging in the picker
+colorInput.addEventListener('change', () => {
+  state.color = colorInput.value;
+  showColor();
+  history.replaceState(null, '', encode(state));
+});
+modelFs.querySelector('.random')!.addEventListener('click', () => {
+  const bike = randomBike(state.rider);
+  state.cockpit = bike.cockpit;
+  state.color = bike.color;
+  showCockpit(bike.cockpit);
+  showColor();
+  replaceBike(bike.base);
 });
 
 const riderFs = document.createElement('fieldset');

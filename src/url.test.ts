@@ -62,6 +62,12 @@ describe('url', () => {
     expect(decode(encode(s))).toEqual(s);
   });
 
+  it('round-trips the frame color, ignores a malformed one', () => {
+    const s: State = { base: { ...DEFAULTS }, locks: new Set<FieldKey>(), color: '#e5484d' };
+    expect(decode(encode(s))).toEqual(s);
+    expect(decode('#color=red').color).toBeUndefined();
+  });
+
   it('unknown view falls back to the drawing', () => {
     expect(decode('#view=4d').view).toBeUndefined();
     expect(decode('').view).toBeUndefined();
