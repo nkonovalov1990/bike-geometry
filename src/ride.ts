@@ -1,5 +1,6 @@
 // The ride: the current bike and a ghost on one course under the same commands. Loaded on first use.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Rider } from './fit';
 import { derived, points, type Base } from './geometry';
 import { buildModel, type Cockpit } from './model3d';
@@ -32,10 +33,49 @@ const fetchAll = () => Promise.all([photos(), fetch(figure).then(async (r) => {
 /** Photographs and the rider; asked for as soon as the pointer comes to the button. A failure may be tried again. */
 export const preload = () => (loaded ??= fetchAll().catch((e) => { loaded = undefined; throw e; }));
 
+/** The 3D view builds a bike of 150 parts; here everything that moves together becomes one mesh per material. `only`: one material for all. */
+export function weld(root: THREE.Object3D, moving: Set<THREE.Object3D>, geos: Geos, only?: THREE.Material) {
+  root.updateMatrixWorld(true);
+  const bins = new Map<string, { to: THREE.Object3D; mat: THREE.Material; cast: boolean; from: THREE.Mesh[] }>(), done: THREE.Object3D[] = [], spare = new THREE.Matrix4();
+  root.traverse((o) => {
+    if (o instanceof THREE.InstancedMesh) { // tread and chain links: plain boxes, and none on the ghost
+      if (only) return void done.push(o);
+      o.geometry.computeBoundingBox();
+      const size = o.geometry.boundingBox!.getSize(new THREE.Vector3()), mid = o.geometry.boundingBox!.getCenter(new THREE.Vector3());
+      o.geometry = geos.get(null, () => new THREE.BoxGeometry(size.x, size.y, size.z).translate(mid.x, mid.y, mid.z));
+      o.castShadow = false;
+      return;
+    }
+    if (!(o instanceof THREE.Mesh) || o instanceof THREE.SkinnedMesh || o.children.length || moving.has(o)) return;
+    let to = o.parent!;
+    while (to !== root && !moving.has(to)) to = to.parent!;
+    o.geometry.computeBoundingSphere();
+    const mat = only ?? (o.material as THREE.Material), cast = o.castShadow && o.geometry.boundingSphere!.radius > 30, id = `${to.uuid} ${mat.uuid} ${cast}`; // millimetres: bolts throw no visible shade
+    if (!bins.has(id)) bins.set(id, { to, mat, cast, from: [] });
+    bins.get(id)!.from.push(o);
+    done.push(o);
+  });
+  for (const { to, mat, cast, from } of bins.values()) {
+    const inverse = to.matrixWorld.clone().invert();
+    const m = new THREE.Mesh(geos.get(null, () => mergeGeometries(from.map((o) => {
+      const g = new THREE.BufferGeometry(), n = o.geometry.attributes.position!.count, index = o.geometry.index ? [...o.geometry.index.array] : Array.from({ length: n }, (_, i) => i);
+      for (const name of ['position', 'normal']) g.setAttribute(name, o.geometry.attributes[name]!.clone());
+      g.setAttribute('uv', o.geometry.attributes.uv?.clone() ?? new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+      spare.multiplyMatrices(inverse, o.matrixWorld);
+      if (spare.determinant() < 0) for (let i = 0; i < index.length; i += 3) [index[i], index[i + 1]] = [index[i + 1]!, index[i]!]; // mirrored parts keep their outside out
+      return g.setIndex(index).applyMatrix4(spare);
+    }))), mat);
+    m.castShadow = cast;
+    m.receiveShadow = true;
+    to.add(m);
+  }
+  for (const o of done) o.removeFromParent();
+}
+
 export async function mountRide(container: HTMLElement, panel: HTMLElement) {
   const [photo, form] = await preload();
   // ---------- scene ----------
-  container.innerHTML = `<div class="ride-view"></div><div class="ride-foot"><p aria-live="polite" data-v="stage"></p><div><i></i></div><button type="button" class="btn">Заново</button></div>
+  container.innerHTML = `<div class="ride-view"><p>Загрузка поездки…</p></div><div class="ride-foot"><p aria-live="polite" data-v="stage"></p><div><i></i></div><button type="button" class="btn">Заново</button></div>
       <div class="ride-touch">${([['left', 'Влево'], ['right', 'Вправо'], ['down', 'Тормоз'], ['up', 'Газ']] as const).map(([k, t]) => `<button type="button" data-k="${k}">${t}</button>`).join('')}</div>`;
   panel.innerHTML = PANEL;
   const view = container.querySelector<HTMLElement>('.ride-view')!, again = container.querySelector<HTMLElement>('.btn')!, bar = container.querySelector<HTMLElement>('.ride-foot i')!;
@@ -177,7 +217,9 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
       this.tilt.add(this.roll);
       this.root.add(this.tilt);
       scene.add(this.root);
-      this.root.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.castShadow = false; }); // tread and chain links: half the triangles, no visible shade
+      const moving = new Set<THREE.Object3D>([inner, body, fork, this.steer, this.crank, ...this.pedals, ...this.front, ...this.rear]);
+      this.figure.group.traverse((o) => { if (!(o instanceof THREE.Mesh)) moving.add(o); });
+      weld(this.root, moving, this.geos, ghost ? mats.frame : undefined);
       if (!ghost) return;
       const veil = new THREE.MeshBasicMaterial({ transparent: true, colorWrite: false }), solid: THREE.Mesh[] = []; // depth first: the ghost shows its outside only
       this.cloth.push(veil);
@@ -241,7 +283,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
   let me!: Ride, ghost!: Ride, key = '';
   let finished = false;
   const keys = { left: false, right: false, up: false, down: false };
-  let frameId = 0;
+  let frameId = 0, wanted = false, ready = false;
 
   function gates() {
     GATES.forEach((_, i) => gateMats[i]!.color.set(cssColor(me.passed[i] === undefined ? '--hot' : me.passed[i] ? '--ok' : '--miss', '#f50')));
@@ -418,7 +460,8 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
     lens.render();
     for (const [o, visible, culled] of seen) { o.visible = visible; o.frustumCulled = culled; }
     const gl = renderer.getContext(), pixel = new Uint8Array(4), run = (n: number) => { const t = performance.now(); for (let i = 0; i < n; i++) draw(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); return (performance.now() - t) / n; };
-    me.state.x = ghost.state.x = 100; // the densest wood
+    me.state.x = ghost.state.x = 100; // the densest wood, and the ghost at your side
+    ghost.state.z = me.state.z - 1.5;
     for (run(2); Math.min(run(4), run(4)) > 14 && weaker();) run(2);
   }
   /** A little sharpness goes first, then beams and corner shadows. */
@@ -437,6 +480,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
     ghost = new Ride(b, true);
     restart();
   }
+  const go = () => { if (!frameId) { last = 0; frameId = requestAnimationFrame(frame); } };
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (!me) return; rebuild(me.model, ghost.model); theme(); });
 
   return {
@@ -448,11 +492,22 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
         rider = r ?? { height: 178 };
         const first = !me;
         rebuild(a, b);
-        if (first) { theme(); resize(); prime(); restart(); }
+        if (first) {
+          theme();
+          resize();
+          lens.compile().then(() => { // the longest part of the wait: all shaders at once
+            prime();
+            restart();
+            ready = true;
+            view.querySelector('p')!.remove();
+            if (wanted) go();
+          });
+        }
       } else me.paint(a.paint);
       me.model = a;
-      if (!frameId) { last = 0; frameId = requestAnimationFrame(frame); }
+      wanted = true;
+      if (ready) go();
     },
-    pause() { cancelAnimationFrame(frameId); frameId = 0; release(); },
+    pause() { wanted = false; cancelAnimationFrame(frameId); frameId = 0; release(); },
   };
 }

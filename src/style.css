@@ -202,6 +202,7 @@ select { height: 28px; padding: 0 8px; border: 0; border-radius: calc(7px * var(
 .riding .ride { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; height: 100%; }
 .ride:not(:has(canvas)) { place-items: center; color: var(--ink-2); }
 .ride-view { position: relative; overflow: hidden; background: var(--sky); }
+.ride-view p { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; margin: 0; background: var(--sky); color: var(--ink-2); }
 .ride-view canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .ride-foot { display: flex; align-items: center; gap: 20px; padding: 8px 16px; border-top: 1px solid var(--line); }
 .ride-foot p { font-weight: 500; }

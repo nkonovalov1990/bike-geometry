@@ -65,6 +65,13 @@ void main() {
     /** For weak graphics cards: no corner shadows and no beams, the colours stay. */
     simple: false,
     resize() { renderer.getDrawingBufferSize(size); full.setSize(size.x, size.y); small.setSize(Math.ceil(size.x / 2), Math.ceil(size.y / 2)); },
+    /** Builds the shaders of the whole scene in parallel, without holding up the page. */
+    compile() {
+      renderer.setRenderTarget(full);
+      const all = renderer.compileAsync(scene, camera);
+      renderer.setRenderTarget(null);
+      return all;
+    },
     render() {
       renderer.setRenderTarget(full);
       renderer.render(scene, camera);
