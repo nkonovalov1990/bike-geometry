@@ -111,6 +111,7 @@ describe('buildModel', () => {
       expect(pick('gravel')).toMatchObject({ width: 440, reach: 75, drop: 115, flare: 16 });
       expect(pick('flat')).toMatchObject({ width: 720, rise: 0, backsweep: 9, upsweep: 0 });
       expect(pick('riser')).toMatchObject({ width: 780, rise: 30, backsweep: 9, upsweep: 5 });
+      expect(pick('moloko')).toMatchObject({ width: 735, rise: 0, backsweep: 34 });
     });
 
     it('bar part reflects custom dims', () => {

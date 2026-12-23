@@ -13,7 +13,7 @@ export type Part =
   | { kind: 'saddle'; id: 'saddle'; top: V3; length: number; width: number }
   | { kind: 'chain'; id: 'chain'; path: V3[] };
 
-export const BAR_STYLES = ['road', 'gravel', 'flat', 'riser'] as const;
+export const BAR_STYLES = ['road', 'gravel', 'flat', 'riser', 'moloko'] as const;
 export type BarStyle = (typeof BAR_STYLES)[number];
 export type BarDims = { width: number; reach: number; drop: number; flare: number; rise: number; backsweep: number; upsweep: number }; // mm / deg; unused = 0
 export type Cockpit = { bar: BarStyle; dims: BarDims; spacers: number; stemLength: number; stemAngle: number }; // mm, mm, deg
@@ -22,6 +22,7 @@ export const BAR_PRESETS: Record<BarStyle, BarDims> = {
   gravel: { width: 440, reach: 75, drop: 115, flare: 16, rise: 0, backsweep: 0, upsweep: 0 },
   flat: { width: 720, reach: 0, drop: 0, flare: 0, rise: 0, backsweep: 9, upsweep: 0 },
   riser: { width: 780, reach: 0, drop: 0, flare: 0, rise: 30, backsweep: 9, upsweep: 5 },
+  moloko: { width: 735, reach: 0, drop: 0, flare: 0, rise: 0, backsweep: 34, upsweep: 0 },
 };
 /** Editable dimensions per style, [min, max]. */
 export const BAR_LIMITS: Record<BarStyle, Partial<Record<keyof BarDims, readonly [number, number]>>> = {
@@ -29,6 +30,7 @@ export const BAR_LIMITS: Record<BarStyle, Partial<Record<keyof BarDims, readonly
   gravel: { width: [400, 480], reach: [60, 100], drop: [100, 150], flare: [0, 30] },
   flat: { width: [560, 760], backsweep: [0, 20] },
   riser: { width: [720, 820], rise: [0, 60], backsweep: [0, 20], upsweep: [0, 10] },
+  moloko: { width: [685, 735] }, // one fixed shape; the ends can be cut to 685
 };
 export const DEFAULT_COCKPIT: Cockpit = { bar: 'flat', dims: BAR_PRESETS.flat, spacers: 20, stemLength: 100, stemAngle: -6 };
 export const COCKPIT_LIMITS = { spacers: [0, 60], stemLength: [60, 140], stemAngle: [-17, 17] } as const;

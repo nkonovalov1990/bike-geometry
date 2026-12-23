@@ -414,28 +414,62 @@ function buildFlatBar(p: Of<'bar'>, c: Ctx, g: THREE.Group) {
   const radius = (u: number) => 15.9 + (11.1 - 15.9) * THREE.MathUtils.smoothstep(Math.abs(u - 0.5) * L, 50, 100);
   g.add(mesh(c.geos.get(null, () => taperedTube(curve, radius, 240, 24)), c.mats.metal));
 
-  const gripLen = 130;
+  for (const s of [-1, 1]) g.add(sleeve(c, curve, s, 1 - GRIP / L, 1 - 2 / L, 15.2, c.mats.dark));
+  buildControls(at, hw, p.backsweep, c, g);
+}
+
+const GRIP = 130;
+
+/** Brake lever just inboard of each grip, shifter pod inboard of that, turned with the backsweep. */
+function buildControls(at: (z: number) => V3, hw: number, backsweep: number, c: Ctx, g: THREE.Group) {
+  const sweep = THREE.MathUtils.degToRad(backsweep), k = Math.cos(sweep); // k: mm along the grip → mm of width
+  const zb = hw - (GRIP + 20) * k, zp = zb - 38 * k, [bx, by] = at(zb), [sx, sy] = at(zp);
   for (const s of [-1, 1]) {
-    g.add(sleeve(c, curve, s, 1 - gripLen / L, 1 - 2 / L, 15.2, c.mats.dark));
-    // Brake lever just inboard of the grip, shifter pod inboard of that.
-    const zb = hw - gripLen - 20, [bx, by] = at(zb);
     const body = mesh(c.geos.get('levBody', () => new RoundedBoxGeometry(34, 26, 26, 3, 6)), c.mats.metal);
     body.position.set(bx + 10, by - 6, s * zb);
     // Blade leaves the perch forward, then runs outboard ~30 mm ahead of the grip (follows backsweep), tip curled back.
-    const ahead = (z: number, dx: number, dy: number) => { const [x, y] = at(z); return new THREE.Vector3(x + dx, y + dy, s * z); };
-    const lever = new THREE.CatmullRomCurve3([ahead(zb, 24, -8), ahead(zb + 15, 32, -10), ahead(zb + 60, 32, -12), ahead(zb + 100, 30, -12), ahead(zb + 112, 22, -12)]);
+    const ahead = (d: number, dx: number, dy: number) => { const z = zb + d * k, [x, y] = at(z); return new THREE.Vector3(x + dx, y + dy, s * z); };
+    const lever = new THREE.CatmullRomCurve3([ahead(0, 24, -8), ahead(15, 32, -10), ahead(60, 32, -12), ahead(100, 30, -12), ahead(112, 22, -12)]);
     const blade = mesh(c.geos.get(null, () => taperedTube(lever, (u) => 5 - 2 * u, 40, 10)), c.mats.metal);
-    const zp = zb - 38, [sx, sy] = at(zp);
     const pod = mesh(c.geos.get('shiftPod', () => new RoundedBoxGeometry(38, 24, 30, 3, 6)), c.mats.dark);
     pod.position.set(sx + 8, sy - 22, s * zp);
+    body.rotation.y = pod.rotation.y = -s * sweep;
     g.add(body, blade, pod);
   }
+}
+
+/** Surly Moloko, from Surly's drawing: swept grips and the clamp tube lie level, the horns and crossbar in front tilt up 27°. */
+function buildMolokoBar(p: Of<'bar'>, c: Ctx, g: THREE.Group) {
+  const hw = p.width / 2, tb = Math.tan(THREE.MathUtils.degToRad(p.backsweep)), tilt = THREE.MathUtils.degToRad(27), FOLD = 64;
+  // [forward of the clamp, sideways] on the drawing → 3D
+  const pt = (x: number, z: number) => { const d = Math.max(0, x - FOLD); return new THREE.Vector3(Math.min(x, FOLD) + d * Math.cos(tilt), d * Math.sin(tilt), z); };
+  const at = (z: number): V3 => [FOLD - tb * (z - 191), 0, z]; // the grip's straight part; a full-width one ends 55 mm behind the clamp
+  const tube = (pts: THREE.Vector3[], r: (u: number) => number) => {
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    g.add(mesh(c.geos.get(null, () => taperedTube(curve, r, 160, 24)), c.mats.metal));
+    return curve;
+  };
+  for (const s of [-1, 1]) {
+    const arm = tube([pt(169, s * 135.5), pt(119, s * 152.5), pt(109, s * 156), pt(84, s * 170), ...[191, 215, hw].map((z) => pt(at(z)[0], s * z))], () => 11.1);
+    g.add(sleeve(c, arm, 1, 1 - GRIP / arm.getLength(), 1 - 2 / arm.getLength(), 15.2, c.mats.dark));
+    const plug = mesh(sphere(c), c.mats.rubber);
+    plug.position.copy(pt(169, s * 135.5));
+    plug.scale.setScalar(11);
+    g.add(plug);
+  }
+  tube([pt(119, -152.5), pt(119, 152.5)], () => 11.1);
+  const half: [number, number][] = [[0, 30], [1, 60], [12, 85], [34, 110], [78, 160]];
+  const clamp = [...half.map(([x, z]) => pt(x, -z)).reverse(), pt(0, 0), ...half.map(([x, z]) => pt(x, z))];
+  const L = new THREE.CatmullRomCurve3(clamp, false, 'centripetal').getLength();
+  tube(clamp, (u) => 15.9 + (11.1 - 15.9) * THREE.MathUtils.smoothstep(Math.abs(u - 0.5) * L, 40, 90)); // Ø31.8 → Ø22.2
+  buildControls(at, hw, p.backsweep, c, g);
 }
 
 function buildBar(p: Of<'bar'>, c: Ctx) {
   const g = new THREE.Group();
   g.position.copy(vec(p.center));
   if (p.style === 'road' || p.style === 'gravel') buildDropBar(p, c, g);
+  else if (p.style === 'moloko') buildMolokoBar(p, c, g);
   else buildFlatBar(p, c, g);
   g.add(zCyl(c, c.mats.dark, 20, -22, 22, 40)); // stem clamp
   return g;

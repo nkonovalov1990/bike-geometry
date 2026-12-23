@@ -25,6 +25,7 @@ describe('url', () => {
     expect(old.cockpit?.bar).toBe('road');
     expect(decode(encode(old))).toEqual(old);
     expect(decode('#stack=560&bar=riser').cockpit?.bar).toBe('riser');
+    expect(decode('#bar=moloko&barWidth=685&barBack=10').cockpit?.dims).toEqual({ ...BAR_PRESETS.moloko, width: 685 });
     expect(decode(encode(decode(''))).cockpit).toBeUndefined();
   });
 

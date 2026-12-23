@@ -215,7 +215,7 @@ for (const el of [heightInput, inseamInput]) el.addEventListener('change', () =>
   update();
 });
 
-const BAR_LABELS: Record<BarStyle, string> = { road: 'Road drop', gravel: 'Gravel drop', flat: 'Flat', riser: 'MTB riser' };
+const BAR_LABELS: Record<BarStyle, string> = { road: 'Road drop', gravel: 'Gravel drop', flat: 'Flat', riser: 'MTB riser', moloko: 'Surly Moloko' };
 const DIM_LABELS: Record<keyof BarDims, string> = { width: 'Bar Width (mm)', reach: 'Bar Reach (mm)', drop: 'Bar Drop (mm)', flare: 'Flare (°)', rise: 'Rise (mm)', backsweep: 'Backsweep (°)', upsweep: 'Upsweep (°)' };
 const cockpitFs = document.createElement('fieldset');
 cockpitFs.className = 'rider';
