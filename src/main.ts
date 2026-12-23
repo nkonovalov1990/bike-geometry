@@ -1,390 +1,411 @@
 import './style.css';
-import { ANGLE_KEYS, BASE_KEYS, DERIVED_KEYS, MODELS, RIM_SIZES, field, modelIndex, type Base, type FieldKey } from './geometry';
-import { conflicts, riderFrom } from './fit';
-import { helpHtml } from './help';
-import { BAR_LIMITS, BAR_PRESETS, BAR_STYLES, COCKPIT_LIMITS, DEFAULT_COCKPIT, buildModel, type BarDims, type BarStyle, type Cockpit, type Part } from './model3d';
-import { ARCHETYPES, metrics, nearest, scalePos, toeClearance, type Archetype, type Metric } from './character';
+import { ANGLE_KEYS, BASE_KEYS, MODELS, RIM_SIZES, field, modelIndex, points, type Base, type FieldKey, type Pt } from './geometry';
+import { conflicts, isFitKey, scaledRange, type BikeType, type Rider } from './fit';
+import { HELP, helpHtml } from './help';
+import { BAR_LIMITS, BAR_PRESETS, BAR_STYLES, COCKPIT_LIMITS, DEFAULT_COCKPIT, buildModel, type BarDims, type BarStyle, type Cockpit } from './model3d';
+import { ARCHETYPES, metrics, nearest, scalePos, toeClearance, type MetricKey } from './character';
 import { highlight, render } from './render';
 import { randomBike } from './random';
-import { solve, type SolveError } from './solver';
+import { solve } from './solver';
 import { decode, encode } from './url';
+import type { mount } from './scene3d';
 
-const LABELS: Record<FieldKey, string> = {
-  stack: 'Stack (mm)',
-  reach: 'Reach (mm)',
-  headAngle: 'Head Tube Angle (°)',
-  seatAngle: 'Seat Tube Angle, eff. (°)',
-  headTube: 'Head Tube Length (mm)',
-  chainstay: 'Chainstay Length (mm)',
-  bbDrop: 'BB Drop (mm)',
-  forkOffset: 'Fork Offset (mm)',
-  lowerStack: 'Lower Headset Stack (mm)',
-  seatTube: 'Seat Tube Length (mm)',
-  topTubeDrop: 'Top Tube Joint Drop (mm)',
-  rimFront: 'Front Rim BSD (mm)',
-  rimRear: 'Rear Rim BSD (mm)',
-  tireFront: 'Front Tire Width (mm)',
-  tireRear: 'Rear Tire Width (mm)',
-  forkLength: 'Fork Length, A-C (mm)',
-  trail: 'Trail (mm)',
-  wheelbase: 'Wheelbase (mm)',
-  totalLength: 'Bike Length (mm)',
-  frontCenter: 'Front Center (mm)',
-  bbHeight: 'BB Height (mm)',
-  chainstayAngle: 'Chainstay Angle (°)',
-  topTubeAngle: 'Top Tube Angle (°)',
-  standover: 'Standover (mm)',
-  effectiveTopTube: 'Top Tube, eff. (mm)',
-};
+const $ = <T extends Element = HTMLElement>(q: string, root: ParentNode = document) => root.querySelector<T>(q)!;
+const f = (n: number) => n.toFixed(1);
+const ru = (n: number, digits = 0) => n.toLocaleString('ru-RU', { maximumFractionDigits: digits, useGrouping: false });
 
-const ERRORS: Record<SolveError | 'nan', string> = {
-  overconstrained: 'Слишком много замков — нечем подстроиться',
-  unreachable: 'Недостижимо при текущих замках',
-  invalid: 'Получается невозможная геометрия',
-  nan: 'Введите число',
-};
-
-const state = decode(location.hash);
-const form = document.querySelector<HTMLFormElement>('#fields')!;
-const svg = document.querySelector<SVGSVGElement>('#drawing')!;
-const scene3d = document.querySelector<HTMLElement>('#scene3d')!;
-const rows = new Map<FieldKey, { input: HTMLInputElement | HTMLSelectElement; lock: HTMLInputElement; error: HTMLElement; row: HTMLElement; tip: HTMLElement }>();
-
-let scene: { update(parts: Part[]): void; dispose(): void } | undefined;
-let loading: Promise<void> | undefined;
-const model = () => buildModel(state.base, state.rider, state.cockpit ?? DEFAULT_COCKPIT);
-let issues = new Map<FieldKey, string>();
-const RIM_KEYS = new Set<FieldKey>(['rimFront', 'rimRear']);
-
-function group(title: string, keys: readonly FieldKey[]) {
-  const fs = document.createElement('fieldset');
-  fs.innerHTML = `<legend>${title}</legend>`;
-  for (const key of keys) {
-    const row = document.createElement('div');
-    row.className = 'row';
-    const control = RIM_KEYS.has(key)
-      ? `<select id="f-${key}" aria-describedby="tip-${key}">${RIM_SIZES.map((r) => `<option value="${r.bsd}">${r.label} (${r.bsd})</option>`).join('')}</select>`
-      : `<input id="f-${key}" type="number" step="${ANGLE_KEYS.has(key) ? 0.1 : 1}" aria-describedby="tip-${key}">`;
-    row.innerHTML = `<label for="f-${key}">${LABELS[key]}</label>
-      ${control}
-      <input type="checkbox" class="lock" title="Lock" aria-label="Lock: ${LABELS[key]}">
-      <p class="error" role="alert"></p>
-      <div class="tip" role="tooltip" id="tip-${key}">${helpHtml(key)}</div>`;
-    const tip = row.querySelector<HTMLElement>('.tip')!;
-    const flip = () => { // measure while shown; open above when there is no room below
-      tip.classList.add('measuring');
-      tip.classList.toggle('up', row.getBoundingClientRect().bottom + tip.offsetHeight > innerHeight);
-      tip.classList.remove('measuring');
-    };
-    row.querySelector('label')!.addEventListener('mouseenter', flip);
-    row.addEventListener('focusin', flip);
-    const input = row.querySelector<HTMLInputElement | HTMLSelectElement>('#f-' + key)!;
-    const lock = row.querySelector<HTMLInputElement>('.lock')!;
-    const error = row.querySelector<HTMLElement>('.error')!;
-    rows.set(key, { input, lock, error, row, tip });
-    input.addEventListener('change', () => edit(key, input instanceof HTMLSelectElement ? Number(input.value) : input.valueAsNumber));
-    lock.addEventListener('change', () => {
-      if (lock.checked) state.locks.add(key);
-      else state.locks.delete(key);
-      for (const r of rows.values()) r.error.textContent = '';
-      update();
-    });
-    row.addEventListener('mouseenter', () => showHighlight((hovered = key)));
-    row.addEventListener('mouseleave', () => showHighlight((hovered = null)));
-    row.addEventListener('focusin', () => showHighlight((focused = key)));
-    row.addEventListener('focusout', () => showHighlight((focused = null)));
-    fs.append(row);
-  }
-  form.append(fs);
-}
-
-// The segment a field measures lights up on the drawing while its row (or a character scale) is hovered or focused.
-let hovered: FieldKey | null = null;
-let focused: FieldKey | null = null;
-const showHighlight = (_?: unknown) => highlight(svg, state.base, hovered ?? focused);
-
-const character = document.querySelector<HTMLElement>('#character')!;
-const fmt0 = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 0 });
-function scale(m: Metric, near: Archetype): string {
-  const dots = ARCHETYPES.map((a) => {
-    const x = scalePos(m, a.v[m.key]);
-    const side = x < 0.3 ? ' l' : x > 0.7 ? ' r' : ''; // keep the name inside the panel near the ends
-    return `<i class="arch${a === near ? ' near' : ''}${side}" data-name="${a.name}" style="left:${x * 100}%"></i>`;
-  }).join('');
-  return `<div class="scale" data-field="${m.field}"><div class="head">${m.title} <span>${m.shown}</span></div>
-    <div class="track">${dots}<i class="mark" style="left:${scalePos(m, m.value) * 100}%"></i></div>
-    <div class="ends"><span>${m.left}</span><span>${m.right}</span></div><p class="why">${m.why}</p></div>`;
-}
-// Radar: one axis per metric, centre = left end of its scale; dashed polygon = nearest archetype.
-function radar(ms: Metric[], near: Archetype): string {
-  const R = 120, c = 170;
-  const at = (i: number, r: number) => { const a = -Math.PI / 2 + (i * 2 * Math.PI) / ms.length; return [c + r * Math.cos(a), c + r * Math.sin(a)]; };
-  const poly = (vals: number[], cls: string) => `<polygon class="${cls}" points="${vals.map((v, i) => at(i, 12 + v * (R - 12)).map((n) => n.toFixed(1)).join(',')).join(' ')}"/>`;
-  const web = [0.25, 0.5, 0.75, 1].map((r) => poly(ms.map(() => r), 'web')).join('');
-  const labels = ms.map((m, i) => { const [x, y] = at(i, R + 18); return `<text data-field="${m.field}" x="${x!.toFixed(1)}" y="${(y! + 4).toFixed(1)}" text-anchor="middle">${m.title}</text>`; }).join('');
-  return `<svg class="radar" viewBox="-40 0 420 340" role="img" aria-label="Ride character radar">${web}${poly(ms.map((m) => scalePos(m, near.v[m.key])), 'ref')}${poly(ms.map((m) => scalePos(m, m.value)), 'me')}${labels}</svg>
-    <p class="why">Заливка — этот байк, пунктир — ${near.name}. Центр — левый край шкалы, край — правый.</p>`;
-}
+// ---------- state ----------
+type Snap = { base: Base; cockpit: Cockpit; paint: string; name: string; ref: Base };
+const MODEL_PAINT = ['#2b5fd9', '#b8877c', '#d8352f'];
+const NAMES = MODELS.map((m) => m.name.replace(' · ', ' '));
+const init = decode(location.hash);
+const known = modelIndex(init.base);
+let cur: Snap = { base: init.base, cockpit: init.cockpit ?? DEFAULT_COCKPIT, paint: init.color ?? MODEL_PAINT[known] ?? '#2b5fd9', name: NAMES[known] ?? 'Свой велосипед', ref: init.base };
+const locks = init.locks;
+let rider: Rider | undefined = init.rider;
+let view: '2d' | '3d' = init.view ?? '2d';
+let tab = 'geo';
+let group = 'pos';
+let active: FieldKey | null = null;
 let charView: 'scales' | 'radar' = 'scales';
-let charOpen = true;
-function drawCharacter() {
-  character.classList.toggle('closed', !charOpen);
-  const title = `<h2><button type="button" class="char-toggle" aria-expanded="${charOpen}">Ride character</button></h2>`;
-  if (!charOpen) return void (character.innerHTML = title);
-  const ms = metrics(state.base);
-  const [n1, n2] = nearest(ms);
-  const toe = toeClearance(state.base);
-  const tab = (v: typeof charView, label: string) => `<button type="button" role="tab" data-view="${v}" aria-selected="${charView === v}">${label}</button>`;
-  character.innerHTML = `<div class="char-head">${title}<div class="view-tabs" role="tablist" aria-label="Character view">${tab('scales', 'Scales')}${tab('radar', 'Radar')}</div></div>
-    <p class="tags">Похоже на: <b>${n1!.name}</b><b>${n2!.name}</b></p>
-    <p class="why${toe < 0 ? ' warnline' : ''}">${toe < 0 ? `Носок может задеть переднее колесо в повороте (≈${fmt0(-toe)} мм)` : `Запас от носка до переднего колеса ≈${fmt0(toe)} мм`}</p>
-    ${charView === 'radar' ? radar(ms, n1!) : ms.map((m) => scale(m, n1!)).join('')}`;
-}
-character.addEventListener('click', (e) => {
-  if ((e.target as Element).closest('.char-toggle')) {
-    charOpen = !charOpen;
-    drawCharacter();
-    return character.querySelector<HTMLElement>('.char-toggle')!.focus();
+const same = (a: Base, b: Base) => BASE_KEYS.every((k) => Math.abs(a[k] - b[k]) < 1e-6);
+// Undo steps. `locks` is set only when the whole bike is replaced, because that also clears the locks.
+type Step = { snap: Snap; rider: Rider | undefined; locks?: FieldKey[] };
+const past: Step[] = [];
+const remember = (locks?: FieldKey[]) => { past.push({ snap: cur, rider, ...(locks && { locks }) }); if (past.length > 100) past.shift(); };
+const differs = (s: Step) => s.rider !== rider || s.snap.base !== cur.base || s.snap.cockpit !== cur.cockpit || s.snap.paint !== cur.paint; // a rejected edit leaves no step
+
+const NAME: Record<FieldKey, string> = {
+  stack: 'Stack', reach: 'Reach', headAngle: 'Head tube angle', seatAngle: 'Seat tube angle', headTube: 'Head tube length', chainstay: 'Chainstay', bbDrop: 'BB drop', forkOffset: 'Fork offset',
+  lowerStack: 'Lower headset', seatTube: 'Seat tube length', topTubeDrop: 'Top tube drop', rimFront: 'Front rim', rimRear: 'Rear rim', tireFront: 'Front tire', tireRear: 'Rear tire',
+  forkLength: 'Fork length', trail: 'Trail', wheelbase: 'Wheelbase', totalLength: 'Bike length', frontCenter: 'Front center', bbHeight: 'BB height', chainstayAngle: 'Chainstay angle',
+  effectiveTopTube: 'Eff. top tube', topTubeAngle: 'Top tube angle', standover: 'Standover',
+};
+const ERR = { overconstrained: 'Мешают замки: снимите один из них', unreachable: 'С такими замками не получится', invalid: 'Такую раму не построить' };
+const GROUPS: { id: string; label: string; keys: FieldKey[] }[] = [
+  { id: 'pos', label: 'Посадка', keys: ['stack', 'reach', 'seatAngle', 'seatTube', 'effectiveTopTube', 'standover', 'topTubeDrop', 'topTubeAngle'] },
+  { id: 'steer', label: 'Руление', keys: ['headAngle', 'trail', 'forkOffset', 'forkLength', 'headTube', 'lowerStack'] },
+  { id: 'rear', label: 'Каретка и зад', keys: ['chainstay', 'bbDrop', 'bbHeight', 'chainstayAngle'] },
+  { id: 'wheels', label: 'Колёса и база', keys: ['rimRear', 'tireRear', 'rimFront', 'tireFront', 'wheelbase', 'frontCenter', 'totalLength'] },
+];
+const TABS = [['geo', 'Рама'], ['bar', 'Руль'], ['rider', 'Райдер'], ['char', 'Характер']] as const;
+
+// ---------- canvas: 2D drawing or 3D model ----------
+const stage = $('.stage'), art = $<SVGSVGElement>('#art');
+let scene: ReturnType<typeof mount> | undefined;
+let artKey = '', modelKey = '';
+function drawStage() {
+  if (view === '2d') {
+    const issues = rider ? conflicts(cur.base, rider) : new Map<FieldKey, string>();
+    const key = JSON.stringify([cur.base, rider]);
+    if (key !== artKey) { artKey = key; hideTip(); render(art, cur.base, new Set(issues.keys())); }
+    highlight(art, cur.base, active);
+    return;
   }
-  const v = (e.target as Element).closest<HTMLElement>('[data-view]')?.dataset.view as typeof charView | undefined;
-  if (!v || v === charView) return;
-  charView = v;
-  drawCharacter();
-  character.querySelector<HTMLElement>(`[data-view="${v}"]`)!.focus();
-});
-character.addEventListener('mouseover', (e) => {
-  const k = ((e.target as Element).closest<HTMLElement>('[data-field]')?.dataset.field ?? null) as FieldKey | null;
-  if (k !== hovered) showHighlight((hovered = k));
-});
-character.addEventListener('mouseleave', () => showHighlight((hovered = null)));
-
-function edit(key: FieldKey, value: number) {
-  const result = Number.isFinite(value) ? solve(state.base, { key, value }, state.locks) : ({ ok: false, error: 'nan' } as const);
-  for (const r of rows.values()) r.error.textContent = '';
-  if (result.ok) state.base = result.base;
-  else rows.get(key)!.error.textContent = ERRORS[result.error];
-  update(); // also reverts the input on error
+  if (!scene) return void load3d();
+  const key = JSON.stringify([cur.base, cur.cockpit, rider]); // hovering must not rebuild the model
+  if (key !== modelKey) { modelKey = key; scene.update(buildModel(cur.base, rider, cur.cockpit)); }
 }
-
-function update() {
-  issues = state.rider ? conflicts(state.base, state.rider) : new Map();
-  modelSelect.value = String(modelIndex(state.base));
-  hideSvgTip(); // render() below drops the hovered/focused label without pointerout/focusout
-  for (const [key, r] of rows) {
-    r.input.value = String(+field(state.base, key).toFixed(1)); // select: rim is always a listed value
-    r.input.disabled = state.locks.has(key);
-    r.lock.checked = state.locks.has(key);
-    r.row.classList.toggle('warn', issues.has(key));
-    r.tip.innerHTML = helpHtml(key, state.rider, issues.get(key));
-  }
-  render(svg, state.base, new Set(issues.keys()));
-  showHighlight();
-  drawCharacter();
-  if (state.view === '3d') scene?.update(model());
-  history.replaceState(null, '', encode(state));
-}
-
-const modelFs = document.createElement('fieldset');
-modelFs.className = 'rider';
-modelFs.innerHTML = `<legend>Model</legend>
-  <div class="row model"><select aria-label="Model"><option value="-1" disabled hidden>Своя геометрия</option>${MODELS.map((m, i) => `<option value="${i}">${m.name}</option>`).join('')}</select></div>
-  <div class="row"><label for="m-color">Frame Color</label><input id="m-color" type="color"></div>
-  <button type="button" class="random">Случайный велосипед</button>`;
-form.append(modelFs);
-const modelSelect = modelFs.querySelector('select')!;
-const replaceBike = (base: Base) => {
-  history.pushState(null, '', location.hash); // browser Back restores the bike and locks this replaces
-  state.base = { ...base };
-  state.locks.clear();
-  for (const r of rows.values()) r.error.textContent = '';
-  update();
-};
-modelSelect.addEventListener('change', () => replaceBike(MODELS[Number(modelSelect.value)]!.base));
-
-const colorInput = modelFs.querySelector<HTMLInputElement>('#m-color')!;
-const root = document.documentElement;
-const showColor = () => { // the drawing and the 3D view both follow --frame
-  if (state.color) root.style.setProperty('--frame', state.color);
-  colorInput.value = getComputedStyle(root).getPropertyValue('--frame').trim();
-};
-showColor();
-colorInput.addEventListener('input', () => root.style.setProperty('--frame', colorInput.value)); // live while dragging in the picker
-colorInput.addEventListener('change', () => {
-  state.color = colorInput.value;
-  showColor();
-  history.replaceState(null, '', encode(state));
-});
-modelFs.querySelector('.random')!.addEventListener('click', () => {
-  const bike = randomBike(state.rider);
-  state.cockpit = bike.cockpit;
-  state.color = bike.color;
-  showCockpit(bike.cockpit);
-  showColor();
-  replaceBike(bike.base);
-});
-
-const riderFs = document.createElement('fieldset');
-riderFs.className = 'rider';
-riderFs.innerHTML = `<legend>Rider</legend>
-  <div class="row"><label for="r-height">Height (cm)</label><input id="r-height" type="number" step="1" min="100" max="230" placeholder="—"><p class="error" role="alert"></p></div>
-  <div class="row"><label for="r-inseam">Inseam (cm)</label><input id="r-inseam" type="number" step="0.5" min="40" max="120" placeholder="оценка"><p class="error" role="alert"></p></div>`;
-form.append(riderFs);
-const heightInput = riderFs.querySelector<HTMLInputElement>('#r-height')!;
-const inseamInput = riderFs.querySelector<HTMLInputElement>('#r-inseam')!;
-heightInput.value = state.rider ? String(state.rider.height) : '';
-inseamInput.value = state.rider?.inseam !== undefined ? String(state.rider.inseam) : '';
-for (const el of [heightInput, inseamInput]) el.addEventListener('change', () => {
-  const say = (input: HTMLInputElement, msg: string) => (input.closest('.row')!.querySelector('.error')!.textContent = msg);
-  const bad = (input: HTMLInputElement) => input.validity.badInput || input.validity.rangeUnderflow || input.validity.rangeOverflow;
-  say(heightInput, bad(heightInput) ? 'Рост — от 100 до 230 см' : !heightInput.value && inseamInput.value ? 'Укажите рост — без него длина ног не учитывается' : '');
-  say(inseamInput, bad(inseamInput) ? 'Длина ног — от 40 до 120 см' : '');
-  state.rider = riderFrom(heightInput.valueAsNumber, inseamInput.valueAsNumber);
-  update();
-});
-
-const BAR_LABELS: Record<BarStyle, string> = { road: 'Road drop', gravel: 'Gravel drop', flat: 'Flat', riser: 'MTB riser', moloko: 'Surly Moloko' };
-const DIM_LABELS: Record<keyof BarDims, string> = { width: 'Bar Width (mm)', reach: 'Bar Reach (mm)', drop: 'Bar Drop (mm)', flare: 'Flare (°)', rise: 'Rise (mm)', backsweep: 'Backsweep (°)', upsweep: 'Upsweep (°)' };
-const cockpitFs = document.createElement('fieldset');
-cockpitFs.className = 'rider';
-const num = (id: string, label: string, [min, max]: readonly number[], step: number) =>
-  `<div class="row"><label for="${id}">${label}</label><input id="${id}" type="number" min="${min}" max="${max}" step="${step}"></div>`;
-cockpitFs.innerHTML = `<legend>Cockpit (3D)</legend>
-  <div class="row"><label for="c-bar">Handlebar</label><select id="c-bar">${BAR_STYLES.map((b) => `<option value="${b}">${BAR_LABELS[b]}</option>`).join('')}</select></div>
-  <div id="c-dims"></div>
-  ${num('c-spacers', 'Spacers (mm)', COCKPIT_LIMITS.spacers, 5)}${num('c-stem', 'Stem Length (mm)', COCKPIT_LIMITS.stemLength, 10)}${num('c-angle', 'Stem Angle (°)', COCKPIT_LIMITS.stemAngle, 1)}`;
-const cInputs = {
-  bar: cockpitFs.querySelector<HTMLSelectElement>('#c-bar')!,
-  spacers: cockpitFs.querySelector<HTMLInputElement>('#c-spacers')!,
-  stemLength: cockpitFs.querySelector<HTMLInputElement>('#c-stem')!,
-  stemAngle: cockpitFs.querySelector<HTMLInputElement>('#c-angle')!,
-};
-const dimsBox = cockpitFs.querySelector<HTMLElement>('#c-dims')!;
-const dimInputs = new Map<keyof BarDims, HTMLInputElement>();
-const dimKeys = (bar: BarStyle) => Object.keys(BAR_LIMITS[bar]) as (keyof BarDims)[];
-let dimsBar: BarStyle | undefined;
-const showDims = (bar: BarStyle, dims: BarDims) => { // only the fields the style has
-  // Rebuild only on a style change: recreating the inputs would drop focus (arrow keys stop after one step).
-  if (bar === dimsBar) return void dimInputs.forEach((el, k) => (el.value = String(dims[k])));
-  dimsBar = bar;
-  dimsBox.innerHTML = dimKeys(bar).map((k) => num(`c-${k}`, DIM_LABELS[k], BAR_LIMITS[bar][k]!, 1)).join('');
-  dimInputs.clear();
-  for (const k of dimKeys(bar)) {
-    const el = dimsBox.querySelector<HTMLInputElement>(`#c-${k}`)!;
-    el.value = String(dims[k]);
-    el.addEventListener('change', () => commitCockpit());
-    dimInputs.set(k, el);
-  }
-};
-const showCockpit = (c: Cockpit) => {
-  cInputs.bar.value = c.bar;
-  cInputs.spacers.value = String(c.spacers);
-  cInputs.stemLength.value = String(c.stemLength);
-  cInputs.stemAngle.value = String(c.stemAngle);
-  showDims(c.bar, c.dims);
-};
-const clampTo = ([lo, hi]: readonly number[], v: number, fallback: number) => (Number.isFinite(v) ? Math.min(hi!, Math.max(lo!, Math.round(v))) : fallback);
-function commitCockpit(styleChanged = false) {
-  const bar = cInputs.bar.value as BarStyle;
-  const dims = { ...BAR_PRESETS[bar] };
-  if (!styleChanged) for (const k of dimKeys(bar)) dims[k] = clampTo(BAR_LIMITS[bar][k]!, dimInputs.get(k)!.valueAsNumber, dims[k]);
-  const c: Cockpit = {
-    bar, dims,
-    spacers: Math.round(clampTo(COCKPIT_LIMITS.spacers, cInputs.spacers.valueAsNumber, DEFAULT_COCKPIT.spacers) / 5) * 5,
-    stemLength: clampTo(COCKPIT_LIMITS.stemLength, cInputs.stemLength.valueAsNumber, DEFAULT_COCKPIT.stemLength),
-    stemAngle: clampTo(COCKPIT_LIMITS.stemAngle, cInputs.stemAngle.valueAsNumber, DEFAULT_COCKPIT.stemAngle),
-  };
-  showCockpit(c);
-  state.cockpit = JSON.stringify(c) !== JSON.stringify(DEFAULT_COCKPIT) ? c : undefined;
-  history.replaceState(null, '', encode(state));
-  if (state.view === '3d') scene?.update(model());
-}
-showCockpit(state.cockpit ?? DEFAULT_COCKPIT);
-cInputs.bar.addEventListener('change', () => commitCockpit(true));
-for (const el of [cInputs.spacers, cInputs.stemLength, cInputs.stemAngle]) el.addEventListener('change', () => commitCockpit());
-group('Frame', BASE_KEYS);
-group('Calculated', DERIVED_KEYS);
-form.append(cockpitFs); // last: it only affects the 3D view
-form.addEventListener('submit', (e) => e.preventDefault());
-window.addEventListener('hashchange', () => location.reload());
-
-// One floating tooltip shared by the drawing's dimension labels.
-const svgTip = document.createElement('div');
-svgTip.id = 'svg-tip';
-svgTip.className = 'tip floating';
-svgTip.setAttribute('role', 'tooltip');
-document.body.append(svgTip);
-let tipTarget: SVGElement | null = null;
-function hideSvgTip() {
-  tipTarget?.removeAttribute('aria-describedby');
-  tipTarget = null;
-  svgTip.classList.remove('shown');
-}
-const labelOf = (e: Event) => (e.target as Element).closest<SVGElement>('[data-key]');
-const showSvgTip = (e: Event) => {
-  const el = labelOf(e);
-  if (!el) return;
-  tipTarget?.removeAttribute('aria-describedby');
-  tipTarget = el;
-  svgTip.innerHTML = helpHtml(el.dataset.key as FieldKey, state.rider, issues.get(el.dataset.key as FieldKey));
-  el.setAttribute('aria-describedby', 'svg-tip');
-  placeSvgTip(el);
-};
-const placeSvgTip = (el: SVGElement) => {
-  svgTip.classList.add('shown'); // shown first so offsetWidth/Height are real
-  const r = el.getBoundingClientRect();
-  const below = r.bottom + 8;
-  svgTip.style.top = `${below + svgTip.offsetHeight > innerHeight ? Math.max(8, r.top - 8 - svgTip.offsetHeight) : below}px`;
-  svgTip.style.left = `${Math.max(8, Math.min(r.left, innerWidth - svgTip.offsetWidth - 8))}px`;
-};
-svg.addEventListener('pointerover', showSvgTip);
-svg.addEventListener('focusin', showSvgTip);
-svg.addEventListener('pointerout', (e) => labelOf(e) && hideSvgTip());
-svg.addEventListener('focusout', (e) => labelOf(e) && hideSvgTip());
-// Tabbing to an off-screen label scrolls it into view after focusin: follow it instead of hiding.
-addEventListener('scroll', () => (tipTarget && tipTarget === document.activeElement ? placeSvgTip(tipTarget) : hideSvgTip()), { passive: true });
-update(); // after the tooltip is set up: update() hides it
 
 // three.js is loaded on first use of the 3D view; the container must be visible before mount() (it sizes the camera).
-async function show3d() {
-  if (!scene) {
-    loading ??= (async () => {
-      scene3d.textContent = 'Загрузка 3D…';
-      try {
-        const { mount } = await import('./scene3d');
-        if (state.view !== '3d') return; // switched back while loading
-        scene3d.textContent = '';
-        scene = mount(scene3d);
-      } catch {
-        scene3d.textContent = 'Не удалось загрузить 3D';
-      } finally {
-        loading = undefined;
-      }
-    })();
-    await loading;
-  }
-  if (state.view === '3d') scene?.update(model());
+let loading: Promise<void> | undefined;
+function load3d() {
+  const box = $('#scene');
+  loading ??= (async () => {
+    box.textContent = 'Загрузка 3D…';
+    try {
+      const { mount } = await import('./scene3d');
+      if (view !== '3d') return; // switched back while loading
+      box.textContent = '';
+      scene = mount(box);
+      drawStage();
+    } catch {
+      box.textContent = 'Не удалось загрузить 3D';
+    } finally {
+      loading = undefined;
+    }
+  })();
 }
 
-function setView(v: '2d' | '3d') {
-  state.view = v === '3d' ? '3d' : undefined;
-  svg.toggleAttribute('hidden', v === '3d');
-  scene3d.hidden = v !== '3d';
-  for (const id of ['2d', '3d']) {
-    const tab = document.querySelector<HTMLElement>(`#tab-${id}`)!;
-    tab.setAttribute('aria-selected', String(id === v));
-    tab.tabIndex = id === v ? 0 : -1;
+// ---------- editing ----------
+let failed: { key: FieldKey; msg: string } | null = null;
+/** Applies edits on top of `from`, so a drag never drifts and returns to where it began. */
+function edit(edits: [FieldKey, number][], from: Base) {
+  let b = from;
+  failed = null;
+  for (const [key, value] of edits) {
+    const r = Number.isFinite(value) ? solve(b, { key, value }, locks) : null;
+    if (r?.ok) b = r.base;
+    else failed = { key, msg: r ? ERR[r.error] : 'Нужно число' };
   }
-  history.replaceState(null, '', encode(state));
-  if (v === '3d') void show3d();
+  cur = { ...cur, base: b };
+  schedule();
 }
-document.querySelector('#tab-2d')!.addEventListener('click', () => setView('2d'));
-document.querySelector('#tab-3d')!.addEventListener('click', () => setView('3d'));
-document.querySelector('.view-tabs')!.addEventListener('keydown', (e) => {
-  const key = (e as KeyboardEvent).key;
-  const to = key === 'ArrowLeft' || key === 'Home' ? '2d' : key === 'ArrowRight' || key === 'End' ? '3d' : null;
-  if (!to) return;
-  e.preventDefault();
-  setView(to);
-  document.querySelector<HTMLElement>(`#tab-${to}`)!.focus();
+let queued = 0, saveTimer = 0;
+const schedule = () => { queued ||= requestAnimationFrame(() => { queued = 0; update(); }); };
+const hashOf = () => encode({ base: cur.base, locks, rider, cockpit: cur.cockpit, color: cur.paint, ...(view === '3d' && { view }) });
+const setActive = (key: FieldKey | null) => { if (key !== active) { active = key; schedule(); } };
+
+// ---------- inspector ----------
+const panel = $('#panel'), context = $('#context');
+const LOCK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 7V5a3 3 0 0 1 6 0v2"/><rect x="3" y="7" width="10" height="7" rx="1.5"/></svg>';
+let cells: (() => void)[] = []; // refreshers: values change in place, so focus and drags survive
+const AS_TYPE: Record<string, BikeType> = { 'Road race': 'road', Endurance: 'road', Gravel: 'gravel', City: 'commute', 'XC MTB': 'mtb', 'Trail MTB': 'mtb' };
+const TYPE_NAME: Partial<Record<BikeType, string>> = { road: 'шоссейных', gravel: 'гравийных', commute: 'городских', mtb: 'горных' };
+const nearType = () => AS_TYPE[nearest(metrics(cur.base))[0]!.name]!;
+function usual(key: FieldKey): [number, number] | null {
+  const t = nearType();
+  if (isFitKey(key)) return scaledRange(key, t, rider?.height ?? 178);
+  const n = HELP[key].typical[t].replace(/−/g, '-').replace(/,/g, '.').match(/^([+-]?[\d.]+)(?:–|…)([+-]?[\d.]+)/);
+  return n ? [Number(n[1]), Number(n[2])] : null;
+}
+
+type RowSpec = { id: string; label: string; unit: string; step: number; range: () => [number, number]; hard?: boolean; get: () => number; set: (v: number, from: Snap) => void; key?: FieldKey };
+/** One parameter: exact value on the right, slider under it, the usual range marked on the track. */
+function row(s: RowSpec): HTMLElement {
+  const el = document.createElement('div'), key = s.key;
+  el.className = 'row';
+  el.innerHTML = `<div class="line"><label for="i-${s.id}">${s.label}</label><span class="delta"></span>${key ? `<button type="button" class="lock" aria-label="Закрепить ${s.label}" title="Закрепить значение">${LOCK}</button>` : ''}<span class="field"><input id="i-${s.id}" type="number" step="${s.step}"><span>${s.unit}</span></span></div>
+    <input class="slide" type="range" step="${s.step}" aria-label="${s.label}, ползунок"><p class="msg" role="alert"></p>`;
+  const input = $<HTMLInputElement>('.field input', el), slide = $<HTMLInputElement>('.slide', el), lock = el.querySelector<HTMLButtonElement>('.lock');
+  const clamp = (v: number) => { if (!s.hard) return v; const [a, b] = s.range(); return Math.min(b, Math.max(a, v)); };
+  input.addEventListener('change', () => { remember(); s.set(clamp(input.valueAsNumber), cur); schedule(); }); // schedule: a rejected value is put back
+  let from: Snap | null = null; // where this gesture began
+  slide.addEventListener('input', () => { if (!from) { remember(); from = cur; } s.set(slide.valueAsNumber, from); });
+  slide.addEventListener('change', () => { from = null; schedule(); });
+  if (key) {
+    lock!.addEventListener('click', () => { if (!locks.delete(key)) locks.add(key); update(); });
+    watch(el, key);
+  }
+  cells.push(() => {
+    const v = s.get(), isLocked = !!key && locks.has(key), text = String(+v.toFixed(s.step < 1 ? 1 : 0));
+    if (input.value !== text) input.value = text;
+    input.readOnly = slide.disabled = isLocked;
+    if (!from) { const [a, b] = s.range(); slide.min = String(Math.min(a, Math.floor(v))); slide.max = String(Math.max(b, Math.ceil(v))); }
+    slide.value = String(v);
+    const lo = Number(slide.min), hi = Number(slide.max), pos = (n: number) => `${f(Math.min(100, Math.max(0, ((n - lo) / (hi - lo)) * 100)))}%`, band = key && usual(key);
+    slide.style.setProperty('--a', band ? pos(band[0]) : '0%');
+    slide.style.setProperty('--b', band ? pos(band[1]) : '0%');
+    el.classList.toggle('on', !!key && key === active);
+    el.classList.toggle('locked', isLocked);
+    el.classList.toggle('warn', !!key && !!rider && conflicts(cur.base, rider).has(key));
+    lock?.setAttribute('aria-pressed', String(isLocked));
+    const d = key ? v - field(cur.ref, key) : 0;
+    $('.delta', el).textContent = Math.abs(d) < (s.step < 1 ? 0.05 : 0.5) ? '' : (d > 0 ? '+' : '−') + ru(Math.abs(d), s.step < 1 ? 1 : 0);
+    $('.msg', el).textContent = key && failed?.key === key ? failed.msg : '';
+  });
+  return el;
+}
+/** Hovering or focusing a control lights its dimension up on the bike. */
+function watch(el: HTMLElement, key: FieldKey) {
+  const focused = () => (panel.querySelector<HTMLElement>('.row:focus-within')?.dataset.key ?? null) as FieldKey | null;
+  el.dataset.key = key;
+  el.addEventListener('mouseenter', () => setActive(key));
+  el.addEventListener('mouseleave', () => setActive(focused()));
+  el.addEventListener('focusin', () => setActive(key));
+  el.addEventListener('focusout', () => setActive(null));
+}
+function fieldRow(key: FieldKey): HTMLElement {
+  if (key === 'rimFront' || key === 'rimRear') {
+    const el = document.createElement('div');
+    el.className = 'row';
+    el.innerHTML = `<div class="line"><label for="i-${key}">${NAME[key]}</label><select id="i-${key}">${RIM_SIZES.map((r) => `<option value="${r.bsd}">${r.label}, ${r.bsd} мм</option>`).join('')}</select></div>`;
+    const sel = $<HTMLSelectElement>('select', el);
+    sel.addEventListener('change', () => { remember(); edit([[key, Number(sel.value)]], cur.base); });
+    watch(el, key);
+    cells.push(() => { sel.value = String(cur.base[key]); });
+    return el;
+  }
+  const deg = ANGLE_KEYS.has(key);
+  return row({
+    id: key, key, label: NAME[key], unit: deg ? '°' : 'мм', step: deg ? 0.1 : 1,
+    range: () => { const c = field(cur.ref, key), w = deg ? 8 : Math.max(30, Math.abs(c) * 0.2), u = usual(key) ?? [c, c]; return [Math.floor(Math.min(c - w, u[0])), Math.ceil(Math.max(c + w, u[1]))]; },
+    get: () => field(cur.base, key), set: (v, from) => edit([[key, v]], from.base),
+  });
+}
+
+const BAR_NAME: Record<BarStyle, string> = { road: 'Шоссейный', gravel: 'Гравийный', flat: 'Прямой', riser: 'Райзер', moloko: 'Surly Moloko' };
+const DIM_NAME: Record<keyof BarDims, string> = { width: 'Ширина', reach: 'Вылет вперёд', drop: 'Глубина', flare: 'Развал', rise: 'Подъём', backsweep: 'Отвод назад', upsweep: 'Отвод вверх' };
+const setCockpit = (c: Partial<Cockpit>, from: Cockpit) => { cur = { ...cur, cockpit: { ...from, ...c } }; schedule(); };
+const html = (cls: string, s: string) => { const el = document.createElement('div'); el.className = cls; el.innerHTML = s; return el; };
+function buildPanel() {
+  cells = [];
+  failed = null;
+  panel.replaceChildren();
+  context.hidden = tab === 'char';
+  if (tab === 'geo') {
+    for (const g of GROUPS) {
+      const on = g.id === group;
+      const box = html('group', `<h3><button type="button" aria-expanded="${on}" data-group="${g.id}">${g.label}</button></h3>`);
+      $('button', box).addEventListener('click', () => { group = on ? '' : g.id; buildPanel(); update(); $<HTMLElement>(`[data-group="${g.id}"]`).focus(); });
+      if (on) { const rows = html('rows', ''); rows.append(...g.keys.map(fieldRow)); box.append(rows); }
+      panel.append(box);
+    }
+  } else if (tab === 'bar') {
+    const bar = cur.cockpit.bar;
+    const kinds = html('bars', BAR_STYLES.map((s) => `<button type="button" data-bar="${s}" aria-pressed="${s === bar}">${BAR_NAME[s]}</button>`).join(''));
+    kinds.addEventListener('click', (e) => {
+      const to = (e.target as HTMLElement).dataset.bar as BarStyle | undefined;
+      if (!to || to === cur.cockpit.bar) return;
+      remember();
+      cur = { ...cur, cockpit: { ...cur.cockpit, bar: to, dims: { ...BAR_PRESETS[to] } } };
+      buildPanel();
+      update();
+      $<HTMLElement>(`[data-bar="${to}"]`).focus();
+    });
+    panel.append(kinds);
+    for (const [d, lim] of Object.entries(BAR_LIMITS[bar]) as [keyof BarDims, readonly [number, number]][])
+      panel.append(row({ id: 'b-' + d, label: DIM_NAME[d], unit: ['flare', 'backsweep', 'upsweep'].includes(d) ? '°' : 'мм', step: 1, hard: true, range: () => [lim[0], lim[1]], get: () => cur.cockpit.dims[d], set: (v, from) => Number.isFinite(v) && setCockpit({ dims: { ...from.cockpit.dims, [d]: Math.round(v) } }, from.cockpit) }));
+    for (const [key, label, unit, step] of [['stemLength', 'Длина выноса', 'мм', 5], ['stemAngle', 'Угол выноса', '°', 1], ['spacers', 'Проставки', 'мм', 5]] as const)
+      panel.append(row({ id: key, label, unit, step, hard: true, range: () => [COCKPIT_LIMITS[key][0], COCKPIT_LIMITS[key][1]], get: () => cur.cockpit[key], set: (v, from) => Number.isFinite(v) && setCockpit({ [key]: Math.round(v / step) * step }, from.cockpit) }));
+  } else if (tab === 'rider') {
+    const on = html('', `<label class="check"><input type="checkbox"${rider ? ' checked' : ''}> Проверять раму под рост</label>`);
+    $('input', on).addEventListener('change', (e) => { remember(); rider = (e.target as HTMLInputElement).checked ? { height: 178 } : undefined; buildPanel(); update(); $<HTMLElement>('.check input').focus(); });
+    panel.append(on);
+    if (!rider) { panel.append(html('note', 'Поставим седло по длине ног, сдвинем обычные диапазоны под рост и отметим размеры, которые не подходят.')); return; }
+    const put = (r: Partial<Rider>) => { rider = { ...rider!, ...r }; schedule(); };
+    panel.append(
+      row({ id: 'height', label: 'Рост', unit: 'см', step: 1, hard: true, range: () => [100, 230], get: () => rider!.height, set: (v) => Number.isFinite(v) && put({ height: v }) }),
+      row({ id: 'inseam', label: 'Длина ног', unit: 'см', step: 1, hard: true, range: () => [40, 120], get: () => rider!.inseam ?? Math.round(0.47 * rider!.height), set: (v) => Number.isFinite(v) && put({ inseam: v }) }),
+    );
+    const list = document.createElement('ul');
+    list.className = 'fit';
+    cells.push(() => { const c = [...conflicts(cur.base, rider!).values()]; list.innerHTML = c.length ? c.map((m) => `<li class="bad">${m}</li>`).join('') : '<li>Рама подходит: замечаний по размеру нет.</li>'; });
+    panel.append(list);
+  } else cells.push(drawChar);
+}
+
+// ---------- ride character ----------
+const M_NAME: Record<MetricKey, string> = { trail: 'Руление', wheelbase: 'Ход', stackReach: 'Посадка', balance: 'Вес', chainstay: 'Зад', bbHeight: 'Каретка', seatAngle: 'Педали' };
+const PHRASE: Record<MetricKey, [string, string]> = {
+  trail: ['острый руль', 'спокойный руль'], wheelbase: ['вёрткий', 'устойчивый на скорости'], stackReach: ['низкая посадка', 'прямая посадка'], balance: ['вес на заднем колесе', 'вес на переднем колесе'],
+  chainstay: ['игривый зад', 'цепкий в подъём'], bbHeight: ['низкая каретка', 'высокая каретка'], seatAngle: ['расслабленное педалирование', 'удобно крутить в гору'],
+};
+const WORD: Record<MetricKey, [string, string, string]> = {
+  trail: ['острое', 'нейтральное', 'спокойное'], wheelbase: ['вёрткий', 'ровный', 'устойчивый'], stackReach: ['низкая', 'средняя', 'прямая'], balance: ['на заднем колесе', 'поровну', 'на переднем колесе'],
+  chainstay: ['игривый', 'средний', 'цепкий'], bbHeight: ['низкая', 'средняя', 'высокая'], seatAngle: ['позади каретки', 'обычное', 'над кареткой'],
+};
+let charKey = '';
+function drawChar() {
+  const key = JSON.stringify([cur.base, charView]);
+  if (key === charKey && panel.firstChild) return; // redrawing under the pointer would drop the hover
+  charKey = key;
+  const ms = metrics(cur.base), [n1] = nearest(ms), toe = toeClearance(cur.base), R = 80;
+  const at = (i: number, r: number): [number, number] => { const a = -Math.PI / 2 + (i * 2 * Math.PI) / ms.length; return [148 + r * Math.cos(a), 122 + r * Math.sin(a)]; };
+  const poly = (v: number[], cls: string) => `<polygon class="${cls}" points="${v.map((x, i) => at(i, 8 + x * (R - 8)).map(f).join()).join(' ')}"/>`;
+  const body = charView === 'scales'
+    ? ms.map((m) => {
+      const x = scalePos(m, m.value);
+      const dots = ARCHETYPES.map((a) => { const q = scalePos(m, a.v[m.key]); return `<i class="${a === n1 ? 'near' : ''}" data-name="${a.name}" style="left:${f(q * 100)}%;--dx:${q < 0.12 ? 26 : q > 0.88 ? -26 : 0}px"></i>`; }).join('');
+      return `<div class="m" data-field="${m.field}" title="${m.why}"><div><span>${M_NAME[m.key]}</span><span>${WORD[m.key][x < 0.36 ? 0 : x > 0.64 ? 2 : 1]}</span></div><div class="t">${dots}<u style="left:${f(x * 100)}%"></u></div></div>`;
+    }).join('')
+    : `<svg class="radar" viewBox="0 0 296 240" role="img" aria-label="Характер, лепестковая диаграмма">${[1 / 3, 2 / 3, 1].map((r) => poly(ms.map(() => r), 'web')).join('')}${poly(ms.map((m) => scalePos(m, n1!.v[m.key])), 'rn')}${poly(ms.map((m) => scalePos(m, m.value)), 'me')}${ms.map((m, i) => { const [x, y] = at(i, R + 12); return `<text x="${f(x)}" y="${f(y + 4)}" text-anchor="${x < 140 ? 'end' : x > 156 ? 'start' : 'middle'}">${M_NAME[m.key]}</text>`; }).join('')}</svg>`;
+  const btn = (v: typeof charView, l: string) => `<button type="button" data-char="${v}" aria-pressed="${charView === v}">${l}</button>`;
+  panel.innerHTML = `<div class="char-head"><div><p>Больше всего похож на</p><h2>${n1!.name}</h2></div><div class="seg" role="group" aria-label="Вид характера">${btn('scales', 'Шкалы')}${btn('radar', 'Радар')}</div></div>${body}
+    <p class="toe${toe < 0 ? ' bad' : ''}">${toe < 0 ? `Носок может задеть колесо в повороте, около ${Math.round(-toe)} мм` : `От носка до колеса около ${Math.round(toe)} мм`}</p>`;
+}
+panel.addEventListener('click', (e) => {
+  const v = (e.target as HTMLElement).dataset.char as typeof charView | undefined;
+  if (v) { charView = v; drawChar(); $<HTMLElement>(`[data-char="${v}"]`).focus(); }
 });
-if (state.view === '3d') setView('3d');
+panel.addEventListener('mouseover', (e) => { if (tab === 'char') setActive(((e.target as Element).closest<HTMLElement>('[data-field]')?.dataset.field ?? null) as FieldKey | null); });
+panel.addEventListener('mouseleave', () => { if (tab === 'char') setActive(null); });
+
+/** Fixed box at the bottom of the inspector: help for the current field, otherwise a one-line verdict. */
+function drawContext() {
+  if (active) {
+    const h = HELP[active], u = usual(active), warn = rider && conflicts(cur.base, rider).get(active);
+    context.innerHTML = `${warn ? `<p class="bad">${warn}</p>` : ''}<p><b>${NAME[active]}.</b> ${h.what.split(/\. | — /)[0]!.replace(/\.$/, '')}.</p><p><b>↑</b> ${h.more}</p><p><b>↓</b> ${h.less}</p>${u ? `<p>У ${TYPE_NAME[nearType()]} обычно <b>${u.map((n) => ru(n, 1)).join('–')}${ANGLE_KEYS.has(active) ? '°' : ' мм'}</b></p>` : ''}`;
+    return;
+  }
+  const ms = metrics(cur.base);
+  const s = ms.map((m) => ({ m, x: scalePos(m, m.value) })).filter(({ x }) => x < 0.36 || x > 0.64).sort((a, b) => Math.abs(b.x - 0.5) - Math.abs(a.x - 0.5)).slice(0, 3).map(({ m, x }) => PHRASE[m.key][x > 0.5 ? 1 : 0]).join(', ') || 'сбалансированный, без крайностей';
+  context.innerHTML = `<p><b>Похож на ${nearest(ms)[0]!.name}.</b> ${s[0]!.toUpperCase()}${s.slice(1)}.</p>${cur.base.rimFront < 559 ? '<p>Колёса маленькие, а сравниваем со взрослыми велосипедами.</p>' : ''}${tab === 'geo' ? '<p>Наведите на параметр, и он подсветится на схеме. Выделенный участок шкалы показывает обычные значения.</p>' : ''}`;
+}
+
+// ---------- whole-page update ----------
+function update() {
+  for (const c of cells) c();
+  document.documentElement.style.getPropertyValue('--frame') === cur.paint || document.documentElement.style.setProperty('--frame', cur.paint);
+  $('#name').textContent = cur.name;
+  $('#reset').hidden = same(cur.base, cur.ref);
+  $<HTMLButtonElement>('#undo').disabled = !past.some(differs);
+  stage.classList.toggle('v3', view === '3d');
+  for (const b of document.querySelectorAll<HTMLElement>('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
+  for (const b of document.querySelectorAll<HTMLElement>('[data-paint]')) b.setAttribute('aria-pressed', String(b.dataset.paint === cur.paint));
+  $<HTMLInputElement>('#paints input').value = cur.paint;
+  drawStage();
+  drawContext();
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => history.replaceState(null, '', hashOf()), 300);
+}
+function load(s: Partial<Snap> & { base: Base }) {
+  remember([...locks]);
+  cur = { ...cur, ...s, ref: s.base };
+  locks.clear();
+  buildPanel();
+  update();
+  scene?.reframe();
+}
+
+// ---------- dimension labels on the drawing: a tooltip on hover, a click leads to the field ----------
+const tip = $('#tip');
+const labelOf = (e: Event) => (e.target as Element).closest<SVGElement>('[data-key]');
+const hideTip = () => tip.classList.remove('shown');
+function showTip(e: Event) {
+  const el = labelOf(e);
+  if (!el) return;
+  const key = el.dataset.key as FieldKey;
+  tip.innerHTML = helpHtml(key, rider, rider && conflicts(cur.base, rider).get(key));
+  el.setAttribute('aria-describedby', 'tip');
+  tip.classList.add('shown'); // shown first so offsetWidth/Height are real
+  const b = el.getBoundingClientRect(), below = b.bottom + 8;
+  tip.style.top = `${below + tip.offsetHeight > innerHeight ? Math.max(8, b.top - 8 - tip.offsetHeight) : below}px`;
+  tip.style.left = `${Math.max(8, Math.min(b.left, innerWidth - tip.offsetWidth - 8))}px`;
+}
+function openField(e: Event) {
+  const key = labelOf(e)?.dataset.key as FieldKey | undefined;
+  if (!key) return;
+  hideTip();
+  $('#app').classList.remove('folded');
+  $('#fold').setAttribute('aria-expanded', 'true');
+  group = GROUPS.find((g) => g.keys.includes(key))!.id;
+  setTab('geo');
+  $<HTMLInputElement>(`#i-${key}`).select();
+}
+art.addEventListener('pointerover', showTip);
+art.addEventListener('focusin', showTip);
+art.addEventListener('pointerout', hideTip);
+art.addEventListener('focusout', hideTip);
+art.addEventListener('click', openField);
+art.addEventListener('keydown', (e) => { if (e.key === 'Enter') openField(e); });
+
+// ---------- top bar ----------
+const PAINTS = ['#2b5fd9', '#d8352f', '#e07a1f', '#d9a514', '#3f8f4f', '#148a8a', '#7a4fc9', '#d1568f', '#b8877c', '#7f8794'];
+const paints = $('#paints');
+paints.innerHTML = PAINTS.map((c) => `<button type="button" data-paint="${c}" style="--c:${c}" aria-label="Цвет ${c}"></button>`).join('') + '<label>Свой цвет <input type="color"></label>';
+paints.addEventListener('click', (e) => { const c = (e.target as HTMLElement).dataset.paint; if (c) { remember(); cur = { ...cur, paint: c }; update(); } });
+let picking = false; // one undo step for the whole time the system colour picker is open
+$('input', paints).addEventListener('input', (e) => { if (!picking) { picking = true; remember(); } cur = { ...cur, paint: (e.target as HTMLInputElement).value }; schedule(); });
+$('input', paints).addEventListener('change', () => { picking = false; });
+$('.top .seg').addEventListener('click', (e) => {
+  const v = (e.target as HTMLElement).dataset.view as typeof view | undefined;
+  if (!v) return;
+  view = v;
+  update();
+  if (v === '3d') scene?.reframe(); // pressing 3D again also brings a lost bike back
+});
+function undo() {
+  let s = past.pop();
+  while (s && !differs(s)) s = past.pop();
+  if (!s) return;
+  cur = s.snap;
+  rider = s.rider;
+  if (s.locks) { locks.clear(); for (const k of s.locks) locks.add(k); }
+  buildPanel();
+  update();
+}
+$('#undo').addEventListener('click', undo);
+addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.code === 'KeyZ') { e.preventDefault(); undo(); } });
+$('#reset').addEventListener('click', () => { remember(); failed = null; cur = { ...cur, base: cur.ref }; update(); });
+$('#random').addEventListener('click', () => { const r = randomBike(rider); load({ base: r.base, cockpit: r.cockpit, paint: r.color, name: 'Случайный велосипед' }); });
+$('#share').addEventListener('click', async () => {
+  const b = $('#share');
+  try { await navigator.clipboard.writeText(location.origin + location.pathname + hashOf()); b.textContent = 'Скопировано'; } catch { b.textContent = 'Не вышло'; }
+  setTimeout(() => (b.textContent = 'Поделиться'), 1600);
+});
+$('#fold').addEventListener('click', () => $('#fold').setAttribute('aria-expanded', String(!$('#app').classList.toggle('folded'))));
+
+const mini = (b: Base, c: string) => { // same scale for every model
+  const p = points(b), s = 0.049, q = (o: Pt) => `${f(46 + (o.x - (p.rearAxle.x + p.frontAxle.x) / 2) * s)},${f(53 - (o.y - p.groundY) * s)}`, w = (o: Pt, r: number) => { const [x, y] = q(o).split(','); return `<circle cx="${x}" cy="${y}" r="${f((r - 20) * s)}" stroke="var(--ink-2)" stroke-width="1.8"/>`; };
+  return `<svg viewBox="0 0 92 56" aria-hidden="true">${w(p.rearAxle, p.rearRadius)}${w(p.frontAxle, p.frontRadius)}<path stroke="${c}" stroke-width="2.4" d="M${[p.rearAxle, p.topTubeJoint, p.htTop, p.htBottom, p.bb, p.rearAxle].map(q).join('L')}M${[p.bb, p.seatTop].map(q).join('L')}M${[p.htBottom, p.crown, p.frontAxle].map(q).join('L')}"/></svg>`;
+};
+const garage = $('#garage');
+garage.innerHTML = MODELS.map((m, i) => `<div><button type="button" class="pick" data-model="${i}">${mini(m.base, MODEL_PAINT[i]!)}<span>${NAMES[i]}<span>Stack ${m.base.stack}, reach ${m.base.reach}</span></span></button></div>`).join('');
+garage.addEventListener('click', (e) => {
+  const { model } = (e.target as Element).closest<HTMLElement>('button')?.dataset ?? {};
+  if (model) load({ base: { ...MODELS[Number(model)]!.base }, cockpit: DEFAULT_COCKPIT, paint: MODEL_PAINT[Number(model)]!, name: NAMES[Number(model)]! });
+  if (model) garage.hidePopover();
+});
+for (const [pop, by] of [[garage, $('#name')], [paints, $('#paint')]] as const) // menus open under their button
+  pop.addEventListener('beforetoggle', () => { const r = by.getBoundingClientRect(); pop.style.top = `${r.bottom + 8}px`; pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - (pop === garage ? 380 : 222)))}px`; });
+
+const tabs = $('#tabs');
+function setTab(id: string, focus = false) {
+  tab = id;
+  for (const b of tabs.children as Iterable<Element> as Iterable<HTMLElement>) { const on = b.dataset.tab === id; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); }
+  active = null;
+  buildPanel();
+  panel.scrollTop = 0;
+  update();
+}
+tabs.classList.add('seg');
+tabs.innerHTML = TABS.map(([id, label]) => `<button type="button" role="tab" data-tab="${id}" aria-controls="panel">${label}</button>`).join('');
+tabs.addEventListener('click', (e) => { const id = (e.target as HTMLElement).dataset.tab; if (id) setTab(id); });
+tabs.addEventListener('keydown', (e) => {
+  const to = TABS[TABS.findIndex(([id]) => id === tab) + (e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : NaN)];
+  if (to) { e.preventDefault(); setTab(to[0], true); }
+});
+
+setTab('geo');
+addEventListener('hashchange', () => location.reload()); // a link pasted into this tab

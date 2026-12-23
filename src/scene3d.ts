@@ -20,12 +20,12 @@ function makeMats() {
   const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o);
   return {
     frame: new THREE.MeshPhysicalMaterial({ metalness: 0.25, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08 }),
-    metal: std({ metalness: 0.85, roughness: 0.28 }),
+    metal: std({ metalness: 0.55, roughness: 0.42 }),
     dark: new THREE.MeshPhysicalMaterial({ color: 0x26292f, metalness: 0.05, roughness: 0.55, clearcoat: 0.25, clearcoatRoughness: 0.4 }),
     rubber: std({ color: 0x1e2024, metalness: 0, roughness: 0.88 }),
     rim: std({ color: 0x2b2e34, metalness: 0.7, roughness: 0.35 }),
     spoke: std({ color: 0x9aa0a8, metalness: 0.85, roughness: 0.35 }),
-    steel: std({ color: 0xa4a9b2, metalness: 0.95, roughness: 0.22 }),
+    steel: std({ color: 0x70747b, metalness: 0.5, roughness: 0.45 }),
     floor: new THREE.ShadowMaterial({ opacity: 0.2 }),
   };
 }
@@ -33,7 +33,11 @@ function makeMats() {
 const partMat = (mats: Mats, m: Mat) => mats[m];
 
 function cssColor(name: string, fallback: string) {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+  const probe = document.body.appendChild(document.createElement('i')); // resolves light-dark(), which three.js cannot parse
+  probe.style.color = `var(${name}, ${fallback})`;
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return color;
 }
 
 // ---------- geometry helpers ----------
@@ -520,13 +524,14 @@ function build(p: Part, c: Ctx): THREE.Object3D {
 
 // ---------- scene ----------
 
-export function mount(container: HTMLElement): { update(parts: Part[]): void; dispose(): void } {
+type Mounted = { update(parts: Part[]): void; dispose(): void; reframe(): void };
+export function mount(container: HTMLElement): Mounted {
   let renderer: THREE.WebGLRenderer;
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   } catch {
     container.textContent = '3D недоступно в этом браузере';
-    return { update() {}, dispose() {} };
+    return { update() {}, dispose() {}, reframe() {} };
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -544,7 +549,6 @@ export function mount(container: HTMLElement): { update(parts: Part[]): void; di
   room.dispose();
   scene.environment = env;
   scene.environmentIntensity = 0.55;
-  scene.background = new THREE.Color();
 
   const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 100);
   camera.position.set(2.4, 1.2, 3.2);
@@ -610,7 +614,6 @@ export function mount(container: HTMLElement): { update(parts: Part[]): void; di
 
   const applyTheme = () => {
     const panel = new THREE.Color(cssColor('--panel', '#ffffff'));
-    (scene.background as THREE.Color).copy(panel);
     mats.frame.color.set(cssColor('--frame', '#2b5fd9'));
     mats.metal.color.set(cssColor('--ink-2', '#6b7385'));
     const dark = panel.getHSL({ h: 0, s: 0, l: 0 }).l < 0.3;
@@ -656,7 +659,7 @@ export function mount(container: HTMLElement): { update(parts: Part[]): void; di
     camera.lookAt(center);
     camera.updateMatrixWorld();
     // Box corners project wider than the bike's silhouette in the 3/4 view, so fitting the box at 100% leaves the bike at roughly 80% of the canvas.
-    const FILL = 1.0;
+    const FILL = 1.14;
     const ty = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * FILL, tx = ty * camera.aspect;
     const inv = camera.matrixWorldInverse;
     let dist = 0;
@@ -670,6 +673,11 @@ export function mount(container: HTMLElement): { update(parts: Part[]): void; di
   };
 
   return {
+    reframe() {
+      interacted = false;
+      if (lastBox) frameView(lastBox);
+      render();
+    },
     update(parts) {
       clear();
       const ctx: Ctx = { geos, mats, owned, textures };

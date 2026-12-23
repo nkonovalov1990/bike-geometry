@@ -4,21 +4,38 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Геометрия велосипеда</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400..700&display=swap" />
   </head>
   <body>
-    <main class="app">
-      <form id="fields" class="fields"></form>
-      <div class="stage">
-      <section class="view">
-        <div class="view-tabs" role="tablist" aria-label="View">
-          <button type="button" role="tab" id="tab-2d" aria-controls="drawing" aria-selected="true">2D</button>
-          <button type="button" role="tab" id="tab-3d" aria-controls="scene3d" aria-selected="false" tabindex="-1">3D</button>
+    <main class="app" id="app">
+      <header class="top">
+        <div class="side">
+          <button type="button" id="name" class="btn name" popovertarget="garage"></button>
+          <button type="button" id="reset" class="btn quiet" hidden>Сбросить изменения</button>
         </div>
-        <svg id="drawing" class="drawing" role="img" aria-label="Bike side view drawing"></svg>
-        <div id="scene3d" class="scene3d" role="tabpanel" aria-label="Bike 3D model" aria-live="polite" hidden></div>
+        <div class="seg" role="group" aria-label="Вид"><button type="button" data-view="2d">2D</button><button type="button" data-view="3d">3D</button></div>
+        <div class="side end">
+          <button type="button" id="paint" class="btn icon" popovertarget="paints" aria-label="Цвет рамы" title="Цвет рамы"><i></i></button>
+          <button type="button" id="undo" class="btn icon" aria-label="Отменить" title="Отменить (⌘Z)"><svg viewBox="0 0 20 20"><path d="M7.5 4 4 7.5 7.5 11M4.5 7.5h7a4.25 4.25 0 0 1 0 8.5H8" /></svg></button>
+          <button type="button" id="random" class="btn" aria-label="Случайный велосипед" title="Случайный велосипед"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="3" /><path d="M7.2 7.2v0M12.8 7.2v0M10 10v0M7.2 12.8v0M12.8 12.8v0" stroke-width="2.2" /></svg><span>Случайный</span></button>
+          <button type="button" id="share" class="btn main">Поделиться</button>
+          <button type="button" id="fold" class="btn icon" aria-controls="inspector" aria-expanded="true" aria-label="Панель параметров" title="Скрыть или показать панель"><svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2.5" /><path d="M12.5 4v12" /></svg></button>
+        </div>
+      </header>
+      <section class="stage" aria-label="Велосипед">
+        <div id="scene" class="scene" role="group" aria-label="3D-модель велосипеда" aria-live="polite"></div>
+        <svg id="art" class="drawing" aria-label="Схема велосипеда с размерами"></svg>
       </section>
-      <section id="character" class="character" aria-label="Ride character"></section>
-      </div>
+      <aside class="inspector" id="inspector" aria-label="Параметры">
+        <div id="tabs" class="tabs" role="tablist" aria-label="Разделы"></div>
+        <div id="panel" class="panel" role="tabpanel"></div>
+        <div id="context" class="context"></div>
+      </aside>
+      <div id="tip" class="tip" role="tooltip"></div>
+      <div id="garage" class="pop garage" popover></div>
+      <div id="paints" class="pop paints" popover></div>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
