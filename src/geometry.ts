@@ -24,6 +24,12 @@ export const MODELS: readonly { name: string; base: Base }[] = [
     stack: 602, reach: 426, headAngle: 69, seatAngle: 73, headTube: 100, chainstay: 435,
     bbDrop: 65, forkOffset: 47, lowerStack: 10, seatTube: 419, topTubeDrop: 60, rimFront: 622, rimRear: 622, tireFront: 76, tireRear: 76,
   } },
+  // Woom publishes angles, effective top tube 500, wheelbase 961 and standover 610; the rest is measured on its side photo
+  // (scaled by the wheelbase), with fork offset and top tube drop fitted to the published wheelbase and standover.
+  { name: 'Woom Original 5', base: {
+    stack: 527, reach: 339, headAngle: 69, seatAngle: 73, headTube: 147, chainstay: 414,
+    bbDrop: 68, forkOffset: 35, lowerStack: 5, seatTube: 365, topTubeDrop: 17, rimFront: 507, rimRear: 507, tireFront: 47, tireRear: 47,
+  } },
 ];
 /** Index of the model with exactly this geometry, or -1. */
 export const modelIndex = (b: Base) => MODELS.findIndex((m) => BASE_KEYS.every((k) => m.base[k] === b[k]));

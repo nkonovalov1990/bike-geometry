@@ -126,4 +126,10 @@ describe('models', () => {
     expect(Math.abs(d.wheelbase - 1113)).toBeLessThan(1);
     expect(Math.abs(d.forkLength - 483)).toBeLessThan(1);
   });
+  it('Woom Original 5 matches its published numbers', () => {
+    const d = derived(MODELS.find((m) => m.name.startsWith('Woom'))!.base);
+    expect(Math.abs(d.effectiveTopTube - 500)).toBeLessThan(1);
+    expect(Math.abs(d.wheelbase - 961)).toBeLessThan(1);
+    expect(Math.abs(d.standover - 610)).toBeLessThan(1);
+  });
 });
