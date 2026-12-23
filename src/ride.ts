@@ -9,7 +9,7 @@ import { unpack } from './body';
 import { camp } from './camp';
 import { coarse, label, pick, slim, tallFor } from './crowd';
 import { Figure } from './figure';
-import { SUN, forest, photos, plants } from './forest';
+import { SUN, forest, photos } from './forest';
 import { makeLens } from './lens';
 import { limp, stiff, tumble, type Heap } from './fall';
 import { FLOOR, LANES, PARK, SOLID, cruise, enter, fend, lap, other, relief, roam, stance, surface, type Crash, type Jump, type Other } from './park';
@@ -35,13 +35,11 @@ const PANEL = `<div class="ride-course"><div class="ride-boost"><span id="boost-
   <div class="ride-notes"><h2>Управление</h2><p>Стрелки: вверх — крутить, вниз — тормоз, влево и вправо — взять в сторону. Отпустите — райдер сам выровняется вдоль дороги. R — заново.</p></div>
   <div class="ride-notes"><h2>Что это за числа</h2><p>Перекладка — время из наклона 25° в одну сторону в 25° в другую на 20 км/ч. Наклон и руль считает модель Уиппла: она учитывает базу, вылет, угол рулевой, колёса и скорость. Это расчёт, а не замер. Разворот — самый тесный радиус. Тормозной путь — для сухой дороги с хорошим сцеплением, на рыхлом гравии он длиннее. Отрыв переда — крутизна, на которой переднее колесо начинает подниматься.</p><p>Призрак получает те же команды, что и вы. Усиление разницы меняет только то, как велосипед наклоняется и рулится.</p><p data-v="person"></p></div></div>${PARK_PANEL}`;
 
-let loaded: ReturnType<typeof fetchAll> | undefined;
-const fetchAll = () => Promise.all([photos(), fetch(figure).then(async (r) => {
+async function shape() {
+  const r = await fetch(figure);
   if (!r.ok) throw new Error(r.statusText);
   return unpack(new Int16Array(await new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()));
-})]);
-/** Photographs and the rider; asked for as soon as the pointer comes to the button. A failure may be tried again. */
-export const preload = () => (loaded ??= fetchAll().catch((e) => { loaded = undefined; throw e; }));
+}
 
 /** The 3D view builds a bike of 150 parts; here everything that moves together becomes one mesh per material. `only`: one material for all; if it takes colours from the corners, the parts are also made coarser. */
 export function weld(root: THREE.Object3D, moving: Set<THREE.Object3D>, geos: Geos, only?: THREE.Material) {
@@ -87,7 +85,7 @@ export function weld(root: THREE.Object3D, moving: Set<THREE.Object3D>, geos: Ge
 }
 
 export async function mountRide(container: HTMLElement, panel: HTMLElement) {
-  const [photo, form] = await preload();
+  const [photo, form] = await Promise.all([photos(), shape()]);
   // ---------- scene ----------
   container.innerHTML = `<div class="ride-view"><p>Загрузка поездки…</p></div><div class="ride-foot"><p aria-live="polite" data-v="stage"></p><div><i></i></div><button type="button" class="btn" data-go="park">В байк-парк</button><button type="button" class="btn" data-go="again">Заново</button></div>
       <div class="ride-touch">${([['left', 'Влево'], ['right', 'Вправо'], ['down', 'Тормоз'], ['up', 'Газ'], ['trick', 'Без рук']] as const).map(([k, t]) => `<button type="button" data-k="${k}">${t}</button>`).join('')}</div>`;
@@ -96,6 +94,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
   const now = panel.querySelector<HTMLElement>('.ride-now')!, result = panel.querySelector<HTMLElement>('.ride-result')!;
   const cells = new Map([...container.querySelectorAll<HTMLElement>('[data-v]'), ...panel.querySelectorAll<HTMLElement>('[data-v]')].map((e) => [e.dataset.v!, e]));
   const renderer = new THREE.WebGLRenderer({ antialias: false }); // the lens smooths edges itself
+  renderer.debug.checkShaderErrors = import.meta.env.DEV; // the check waits for every shader in turn
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   view.append(renderer.domElement);
@@ -113,8 +112,12 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
   scene.add(sun, sun.target);
   const along = new THREE.Vector3().crossVectors(sun.shadow.camera.up, SUN).normalize(), across = new THREE.Vector3().crossVectors(SUN, along);
 
-  const world = forest(scene, photo), lens = makeLens(renderer, scene, camera, sun), base = camp(scene, world), lightBody = slim(form);
-  const trunks = plants().filter((p) => (p.kind === 'pine' || p.kind === 'spruce') && Math.abs(p.z) < 6.2);
+  const turn = (ms = 0) => new Promise((r) => setTimeout(r, ms)); // lets the page answer between the long steps
+  await turn();
+  const world = forest(scene, photo);
+  await turn();
+  const lens = makeLens(renderer, scene, camera, sun), base = camp(scene, world), lightBody = slim(form);
+  const trunks = world.plants.filter((p) => (p.kind === 'pine' || p.kind === 'spruce') && Math.abs(p.z) < 6.2);
   const stopLine = new THREE.MeshStandardMaterial({ roughness: 0.8 });
   world.strip(-3.8, 3.8, 0.01, stopLine, [1, 1], LINE - 0.3, LINE + 0.3);
 
@@ -143,7 +146,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
     scene.environment?.dispose();
     scene.environment = light.fromScene(world.around).texture;
     scene.environmentIntensity = dark ? 11 : 1.9;
-    gates();
+    if (me) gates();
   }
 
   // ---------- bikes ----------
@@ -160,6 +163,8 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
   weave.anisotropy = 8;
   const knit = { bumpMap: weave, bumpScale: 1.5, sheen: 0.5, sheenRoughness: 0.6, sheenColor: 0xffffff };
 
+  let own = new Geos(); // discs, rings and tyres that both bikes have in common
+  const theirs = new Geos(); // and all the others
   const coat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.15 });
   /** The site's 3D model, regrouped so that wheels, cranks and bar can move. */
   class Ride {
@@ -173,7 +178,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
     private front: THREE.Object3D[] = [];
     private rear: THREE.Object3D[] = [];
     private axis: THREE.Vector3;
-    private geos = new Geos();
+    private geos: Geos;
     private mats = makeMats();
     private cloth: THREE.Material[] = [];
     private textures: THREE.Texture[] = [];
@@ -195,6 +200,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
     private name?: THREE.Sprite;
     /** `guest`: one of the others in the park, a light model with its bike's name above. */
     constructor(public model: Model, ghost: boolean, guest?: { height: number; jersey: string }) {
+      this.geos = guest ? theirs : own;
       const base: Base = model.base, p = points(base), a = (base.headAngle * Math.PI) / 180;
       const person: Rider = guest ? { height: guest.height } : rider;
       this.spec = guest ? { ...me.spec, L: derived(base).wheelbase / 1000 } : spec(base, boost, person, model.cockpit); // guests are led along their lane and need no balance
@@ -354,7 +360,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
   let me!: Ride, ghost!: Ride, key = '';
   let finished = false;
   const keys = { left: false, right: false, up: false, down: false, trick: false };
-  let frameId = 0, wanted = false, ready = false;
+  let frameId = 0, wanted = false, prepared = false, ready = false;
 
   // ---------- the park ----------
   type Guest = { bike: Ride; at: Other; body: { x: number; z: number; r: number; soft: boolean } };
@@ -627,21 +633,44 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   }
-  new ResizeObserver(resize).observe(view);
+  new ResizeObserver(() => { if (ready) resize(); }).observe(view); // a new size waits until the graphics card is free: not while it builds shaders
 
-  /** Everything along the course goes to the graphics card now, not on first sight; then the sharpness this card can hold is chosen, for the whole ride. */
+  /** While nobody waits for the ride it is prepared in short steps, and only when the page is left alone, so that nothing stutters under the hand. */
+  let touched = 0;
+  const stir = () => { touched = performance.now(); };
+  for (const e of ['pointermove', 'pointerdown', 'wheel', 'keydown']) document.addEventListener(e, stir, { passive: true });
+  const breath = async () => { do await turn(wanted ? 0 : 20); while (!wanted && performance.now() - touched < 500); };
+  /** The others and all shaders are built, and everything along the course goes to the graphics card now, not on first sight. */
+  async function prepare() {
+    await breath();
+    void lens.compile(); // most shaders are built beside the page while the others are put together
+    for (let i = 0; i < who.length; i++) { await breath(); gather(i, i + 1); }
+    await lens.compile();
+    const all: THREE.Object3D[] = [], was: [THREE.Object3D, boolean, boolean][] = [];
+    scene.traverse((o) => { was.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; if ('material' in o) all.push(o); });
+    sun.layers.enable(1);
+    camera.layers.set(1); // sees only the part whose turn it is
+    while (all.length) {
+      await breath();
+      const part = all.splice(0, wanted ? all.length : 25);
+      for (const o of part) o.layers.enable(1);
+      lens.render();
+      for (const o of part) o.layers.disable(1);
+    }
+    camera.layers.set(0);
+    for (const [o, visible, culled] of was) { o.visible = visible; o.frustumCulled = culled; }
+    for (const e of ['pointermove', 'pointerdown', 'wheel', 'keydown']) document.removeEventListener(e, stir);
+  }
+  /** The sharpness this card can hold is chosen, for the whole ride. */
   function prime() {
-    const seen: [THREE.Object3D, boolean, boolean][] = [];
-    draw();
-    scene.traverse((o) => { seen.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
-    lens.render();
-    for (const [o, visible, culled] of seen) { o.visible = visible; o.frustumCulled = culled; }
+    resize();
     const gl = renderer.getContext(), pixel = new Uint8Array(4), run = (n: number) => { const t = performance.now(); for (let i = 0; i < n; i++) draw(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); return (performance.now() - t) / n; };
     me.state.x = ghost.state.x = 100; // the densest wood, and the ghost at your side
     ghost.state.z = me.state.z - 1.5;
-    for (run(2); Math.min(run(4), run(4)) > 14 && weaker();) run(2);
+    const slow = () => run(3) > 14 && Math.min(run(4), run(4)) > 14; // one good answer is enough
+    for (run(2); slow() && weaker();) run(2);
     arrive(false); // the whole park in view
-    for (run(2); Math.min(run(4), run(4)) > 14 && weaker();) run(2);
+    for (run(2); slow() && weaker();) run(2);
     me.free = false;
   }
   /** A little sharpness goes first, then beams and corner shadows. */
@@ -655,6 +684,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
 
   /** Builds both bikes anew and starts over. */
   function rebuild(a: Model, b: Model) {
+    own = new Geos();
     const park = me?.free;
     if (me) { me.dispose(); ghost.dispose(); }
     me = new Ride(a, false);
@@ -662,12 +692,28 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
     ghost = new Ride(b, true);
     restart();
   }
+  function begin() {
+    if (!prepared || !wanted) return;
+    if (!ready) {
+      prime();
+      restart();
+      ready = true;
+      view.querySelector('p')!.remove();
+    }
+    go();
+  }
   const go = () => { if (!frameId) { last = 0; frameId = requestAnimationFrame(frame); } };
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (!me) return; rebuild(me.model, ghost.model); theme(); });
 
+  await turn();
+  theme();
+  await turn();
+  void lens.compile(); // the wood's shaders are built beside the page while the bikes are put together
+  await turn();
+
   return {
-    /** Shows the ride; a changed frame, cockpit, rider or ghost starts it over, a new colour does not. */
-    set(a: Model, b: Model, r?: Rider) {
+    /** Shows the ride, or only prepares it if `quiet`; a changed frame, cockpit, rider or ghost starts it over, a new colour does not. */
+    set(a: Model, b: Model, r?: Rider, quiet = false) {
       const next = JSON.stringify([a.name, a.base, a.cockpit, b.name, b.base, r]);
       if (next !== key) {
         key = next;
@@ -675,24 +721,15 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
         const first = !me;
         rebuild(a, b);
         if (first) {
-          theme();
-          resize();
+          gates();
           who = pick(CROWD.length, a.name);
-          gather(0, 1); // the others share its shaders and are built while those are
-          const shaders = lens.compile();
-          gather(1, who.length);
-          shaders.then(() => { // the longest part of the wait: all shaders at once
-            prime();
-            restart();
-            ready = true;
-            view.querySelector('p')!.remove();
-            if (wanted) go();
-          });
+          prepare().then(() => { prepared = true; begin(); });
         }
       } else me.paint(a.paint);
       me.model = a;
+      if (quiet) return;
       wanted = true;
-      if (ready) go();
+      begin();
     },
     pause() { wanted = false; cancelAnimationFrame(frameId); frameId = 0; release(); },
   };

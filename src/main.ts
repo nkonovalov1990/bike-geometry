@@ -58,13 +58,15 @@ const stage = $('.stage'), art = $<SVGSVGElement>('#art');
 let scene: ReturnType<typeof mount> | undefined;
 let artKey = '', modelKey = '';
 let ride: Awaited<ReturnType<typeof mountRide>> | undefined;
+function setRide(quiet = false) {
+  // the bike you compare with is the ghost; without one, a long cargo bike shows the difference best
+  ride!.set(cur, MODELS[vs ?? MODELS.findIndex((m) => m.name === 'Surly Big Dummy L' && !same(m.base, cur.base))] ?? MODELS[0]!, rider, quiet);
+}
 function drawStage() {
   if (view !== 'ride') ride?.pause();
   else if (!ride) return void loadRide();
   else {
-    // the bike you compare with is the ghost; without one, a long cargo bike shows the difference best
-    const other = MODELS[vs ?? MODELS.findIndex((m) => m.name === 'Surly Big Dummy L' && !same(m.base, cur.base))] ?? MODELS[0]!;
-    ride.set(cur, other, rider);
+    setRide();
     return;
   }
   if (view === '2d') {
@@ -99,7 +101,6 @@ function load3d() {
   })();
 }
 
-for (const e of ['pointerenter', 'focus']) $('[data-view="ride"]').addEventListener(e, () => void import('./ride').then((m) => m.preload()).catch(() => {}), { once: true });
 let loadingRide: Promise<void> | undefined;
 function loadRide() {
   const box = $('#ride');
@@ -109,13 +110,22 @@ function loadRide() {
       const { mountRide } = await import('./ride');
       ride = await mountRide(box, $('#ride-panel'));
       pickBy($('#ride-panel .rival'), 'vs', $('#compare'));
-      if (view === 'ride') drawStage();
+      if (view === 'ride') drawStage(); else setRide(true);
     } catch {
       box.textContent = 'Не удалось загрузить поездку';
     } finally {
       loadingRide = undefined;
     }
   })();
+}
+
+// The ride takes seconds to prepare, so that begins before the click: when the pointer comes to the button, and on laptops as soon as the page rests.
+for (const e of ['pointerenter', 'focus']) $('[data-view="ride"]').addEventListener(e, () => { if (!ride) loadRide(); }, { once: true });
+if (matchMedia('(hover: hover)').matches && !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData) {
+  let calm = 0;
+  const rest = () => { clearTimeout(calm); if (!ride) calm = window.setTimeout(() => { if (!ride && !document.hidden) loadRide(); }, 2500); };
+  for (const e of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'visibilitychange']) document.addEventListener(e, rest, { passive: true });
+  rest();
 }
 
 // ---------- editing ----------

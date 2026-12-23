@@ -20,9 +20,12 @@ import sky from './textures/sky.webp';
 const PHOTOS = { bark, barkRelief, branch, earth, earthRelief, fern, grass, gravel, gravelRelief, needles, needlesRelief, sky };
 export type Photos = Record<keyof typeof PHOTOS, THREE.Texture>;
 export async function photos(): Promise<Photos> {
-  const loader = new THREE.TextureLoader();
   return Object.fromEntries(await Promise.all(Object.entries(PHOTOS).map(async ([name, url]) => {
-    const t = await loader.loadAsync(url);
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(r.statusText);
+    const t = new THREE.Texture(await createImageBitmap(await r.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })); // unpacked beside the page, not in the first frame
+    t.flipY = false;
+    t.needsUpdate = true;
     t.anisotropy = ['branch', 'grass', 'fern'].includes(name) ? 2 : 8; // leaves overlap many times over: more costs a quarter of the frame and shows nothing
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     if (!name.endsWith('Relief')) t.colorSpace = THREE.SRGBColorSpace;
@@ -317,23 +320,26 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   const hidden = (p: Plant) => (p.x > PARK.x0 - 14 ? away(p.x, p.z) > 7 : Math.abs(p.z) > DEEP), seen = all.filter((p) => Math.abs(p.z) < 36 /* deeper trees are hidden behind these */ || (p.x > PARK.x0 - 14 && away(p.x, p.z) < 26));
   const at = new THREE.Object3D(), color = new THREE.Color(), white = new THREE.Color('#ffffff');
   const swaps: { m: THREE.Object3D; x: number; to: number }[] = []; // how far from the camera each one is needed
-  for (let x = X0; x < X1; x += CHUNK) for (const { kind, how, deep, parts, from, to } of looks) {
-    const here = seen.filter((p) => p.kind === kind && p.x >= x && p.x < x + CHUNK && (deep === undefined || hidden(p) === deep));
-    if (!here.length) continue;
-    for (const [geo, mat] of parts) {
-      const m = new THREE.InstancedMesh(geo, mat, here.length);
-      here.forEach((p, i) => {
-        at.position.set(p.x, ground(p.x, p.z) - 0.05, p.z);
-        at.rotation.set(0, p.turn, 0);
-        at.scale.set(p.size, p.size * (0.9 + p.tone * 0.3), p.size);
-        at.updateMatrix();
-        m.setMatrixAt(i, at.matrix);
-        m.setColorAt(i, mat === wood ? white : color.copy(from).lerp(to, p.tone));
-      });
-      m.castShadow = how !== 'low' && how !== 'near' && !deep; // deep in the wood nobody sees it; the shade of a tree stays the same when the tree changes
-      m.receiveShadow = true;
-      scene.add(m);
-      swaps.push({ m, x, to: how === 'near' ? NEAR : how === 'low' ? LOW : 172 /* all haze */ });
+  for (let x = X0; x < X1; x += CHUNK) {
+    const bed = seen.filter((p) => p.x >= x && p.x < x + CHUNK);
+    for (const { kind, how, deep, parts, from, to } of looks) {
+      const here = bed.filter((p) => p.kind === kind && (deep === undefined || hidden(p) === deep));
+      if (!here.length) continue;
+      for (const [geo, mat] of parts) {
+        const m = new THREE.InstancedMesh(geo, mat, here.length);
+        here.forEach((p, i) => {
+          at.position.set(p.x, ground(p.x, p.z) - 0.05, p.z);
+          at.rotation.set(0, p.turn, 0);
+          at.scale.set(p.size, p.size * (0.9 + p.tone * 0.3), p.size);
+          at.updateMatrix();
+          m.setMatrixAt(i, at.matrix);
+          m.setColorAt(i, mat === wood ? white : color.copy(from).lerp(to, p.tone));
+        });
+        m.castShadow = how !== 'low' && how !== 'near' && !deep; // deep in the wood nobody sees it; the shade of a tree stays the same when the tree changes
+        m.receiveShadow = true;
+        scene.add(m);
+        swaps.push({ m, x, to: how === 'near' ? NEAR : how === 'low' ? LOW : 172 /* all haze */ });
+      }
     }
   }
 
@@ -354,7 +360,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   around.add(ball);
 
   return {
-    strip, clear, around, dirt: gravelly, open,
+    strip, clear, around, dirt: gravelly, open, plants: all,
     /** Clear day in the light theme, dusk in the dark one. */
     air(dark: boolean) {
       const haze = new THREE.Color(dark ? '#26343f' : '#cfdcdf'), top = new THREE.Color(dark ? '#0b1420' : '#6fa3cf');

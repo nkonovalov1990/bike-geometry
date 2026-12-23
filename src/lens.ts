@@ -66,11 +66,28 @@ void main() {
     simple: false,
     resize() { renderer.getDrawingBufferSize(size); full.setSize(size.x, size.y); small.setSize(Math.ceil(size.x / 2), Math.ceil(size.y / 2)); },
     /** Builds the shaders of the whole scene in parallel, without holding up the page. */
-    compile() {
-      renderer.setRenderTarget(full);
-      const all = renderer.compileAsync(scene, camera);
+    async compile() {
+      const all: Promise<unknown>[] = [];
+      for (const [target, what] of [[full, scene], [small, find], [null, show]] as const) {
+        renderer.setRenderTarget(target);
+        all.push(renderer.compileAsync(what instanceof THREE.Scene ? what : new THREE.Mesh(new THREE.PlaneGeometry().deleteAttribute('normal'), what.material), camera));
+      }
+      // what casts shadows is drawn a second time, with materials three.js makes only then: the same ones, made now
+      const worn = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>(), fog = scene.fog, dark = new Map<THREE.Material, THREE.MeshDepthMaterial>();
+      scene.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        const m = o.material as THREE.MeshStandardMaterial;
+        worn.set(o, m);
+        if (!dark.has(m)) dark.set(m, new THREE.MeshDepthMaterial({ map: m.map ?? null, alphaTest: m.alphaTest ? 0.5 : 0, side: m.side === THREE.DoubleSide ? THREE.DoubleSide : THREE.BackSide }));
+        o.material = o.castShadow ? dark.get(m)! : undefined;
+      });
+      scene.fog = null;
+      renderer.setRenderTarget(small);
+      all.push(renderer.compileAsync(scene, camera));
+      scene.fog = fog;
+      for (const [o, m] of worn) o.material = m;
       renderer.setRenderTarget(null);
-      return all;
+      await Promise.all(all);
     },
     render() {
       renderer.setRenderTarget(full);
