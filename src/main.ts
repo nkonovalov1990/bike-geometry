@@ -123,7 +123,7 @@ function loadRide() {
 for (const e of ['pointerenter', 'focus']) $('[data-view="ride"]').addEventListener(e, () => { if (!ride) loadRide(); }, { once: true });
 if (matchMedia('(hover: hover)').matches && !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData) {
   let calm = 0;
-  const rest = () => { clearTimeout(calm); if (!ride) calm = window.setTimeout(() => { if (!ride && !document.hidden) loadRide(); }, 2500); };
+  const rest = () => { clearTimeout(calm); if (!ride) calm = window.setTimeout(() => { if (!ride && !document.hidden) loadRide(); }, 700); };
   for (const e of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'visibilitychange']) document.addEventListener(e, rest, { passive: true });
   rest();
 }

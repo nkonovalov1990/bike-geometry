@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FLOOR, LANES, PARK, RAMPS, TENTS, bare, berm, length, profile, relief, skirt, type Ramp } from './park';
+import { white } from './forest';
 import { smooth } from './physics';
 
 type World = { dirt: THREE.Material; open: (x: number, z: number) => number };
@@ -98,7 +99,7 @@ export function camp(scene: THREE.Scene, world: World) {
   for (const z of [-4.6, 4.6]) { thing(new THREE.BoxGeometry(0.36, 4.4, 0.36), '#3a2c1f', gate, 2.2, z); thing(new THREE.BoxGeometry(0.7, 0.5, 0.7), '#57534c', gate, 0.25, z); }
   thing(new THREE.BoxGeometry(0.3, 0.3, 10), '#3a2c1f', gate, 4.45, 0);
   thing(new THREE.BoxGeometry(0.1, 1.05, 6.6), '#d8450f', gate, 3.7, 0);
-  add(mergeGeometries(things), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }));
+  add(mergeGeometries(things), new THREE.MeshStandardMaterial({ map: white, vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }));
 
   const sign = document.createElement('canvas'), ink = sign.getContext('2d')!;
   sign.width = 1024; sign.height = 160;
@@ -108,7 +109,7 @@ export function camp(scene: THREE.Scene, world: World) {
   const print = new THREE.CanvasTexture(sign);
   print.colorSpace = THREE.SRGBColorSpace;
   print.anisotropy = 8;
-  for (const s of [-1, 1]) { const m = add(new THREE.PlaneGeometry(6.5, 1.015).rotateY((s * Math.PI) / 2), new THREE.MeshStandardMaterial({ map: print, roughness: 0.8 }), false); m.position.set(gate + s * 0.056, FLOOR + 3.7, 0); }
+  for (const s of [-1, 1]) { const g = new THREE.PlaneGeometry(6.5, 1.015).rotateY((s * Math.PI) / 2), m = add(g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(12).fill(1), 3)), new THREE.MeshStandardMaterial({ map: print, vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }), false); m.position.set(gate + s * 0.056, FLOOR + 3.7, 0); }
 
   // strings of lamps between the flag poles; they are lit at dusk
   const bulbs: THREE.BufferGeometry[] = [], bulb = new THREE.IcosahedronGeometry(0.055, 1);

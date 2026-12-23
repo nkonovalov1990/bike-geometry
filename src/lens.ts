@@ -73,19 +73,19 @@ void main() {
         all.push(renderer.compileAsync(what instanceof THREE.Scene ? what : new THREE.Mesh(new THREE.PlaneGeometry().deleteAttribute('normal'), what.material), camera));
       }
       // what casts shadows is drawn a second time, with materials three.js makes only then: the same ones, made now
-      const worn = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>(), fog = scene.fog, dark = new Map<THREE.Material, THREE.MeshDepthMaterial>();
+      const worn = new Map<THREE.Mesh | THREE.Sprite, THREE.Material>(), fog = scene.fog, dark = new Map<THREE.Material, THREE.MeshDepthMaterial>();
       scene.traverse((o) => {
-        if (!(o instanceof THREE.Mesh)) return;
+        if (!(o instanceof THREE.Mesh || o instanceof THREE.Sprite)) return;
         const m = o.material as THREE.MeshStandardMaterial;
         worn.set(o, m);
-        if (!dark.has(m)) dark.set(m, new THREE.MeshDepthMaterial({ map: m.map ?? null, alphaTest: m.alphaTest ? 0.5 : 0, side: m.side === THREE.DoubleSide ? THREE.DoubleSide : THREE.BackSide }));
-        o.material = o.castShadow ? dark.get(m)! : undefined;
+        if (!dark.has(m)) dark.set(m, new THREE.MeshDepthMaterial({ map: m.map ?? null, alphaTest: m.alphaTest ? 0.5 : 0, side: m.shadowSide ?? (m.side === THREE.DoubleSide ? THREE.DoubleSide : THREE.BackSide) }));
+        o.material = (o.castShadow ? dark.get(m) : undefined) as never;
       });
       scene.fog = null;
       renderer.setRenderTarget(small);
       all.push(renderer.compileAsync(scene, camera));
       scene.fog = fog;
-      for (const [o, m] of worn) o.material = m;
+      for (const [o, m] of worn) o.material = m as never;
       renderer.setRenderTarget(null);
       await Promise.all(all);
     },

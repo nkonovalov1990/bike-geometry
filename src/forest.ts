@@ -19,18 +19,23 @@ import sky from './textures/sky.webp';
 
 const PHOTOS = { bark, barkRelief, branch, earth, earthRelief, fern, grass, gravel, gravelRelief, needles, needlesRelief, sky };
 export type Photos = Record<keyof typeof PHOTOS, THREE.Texture>;
-export async function photos(): Promise<Photos> {
-  return Object.fromEntries(await Promise.all(Object.entries(PHOTOS).map(async ([name, url]) => {
-    const r = await fetch(url);
-    if (!r.ok) throw new Error(r.statusText);
-    const t = new THREE.Texture(await createImageBitmap(await r.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })); // unpacked beside the page, not in the first frame
+/** The textures at once, so that shaders can be built meanwhile; `loaded` when the pictures are in them. */
+export function photos(): { photo: Photos; loaded: Promise<unknown> } {
+  const photo = Object.fromEntries(Object.keys(PHOTOS).map((name) => {
+    const t = new THREE.Texture();
     t.flipY = false;
-    t.needsUpdate = true;
     t.anisotropy = ['branch', 'grass', 'fern'].includes(name) ? 2 : 8; // leaves overlap many times over: more costs a quarter of the frame and shows nothing
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     if (!name.endsWith('Relief')) t.colorSpace = THREE.SRGBColorSpace;
     return [name, t];
-  }))) as Photos;
+  })) as Photos;
+  const loaded = Promise.all(Object.entries(PHOTOS).map(async ([name, url]) => {
+    const r = await fetch(url), t = photo[name as keyof Photos];
+    if (!r.ok) throw new Error(r.statusText);
+    t.image = await createImageBitmap(await r.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); // unpacked beside the page, not in the first frame
+    t.needsUpdate = true;
+  }));
+  return { photo, loaded };
 }
 
 /** Towards the sun: from the right and a little ahead, so that shadows fall across the track. */
@@ -190,6 +195,9 @@ function rock() {
 }
 
 // ---------- the scene ----------
+/** For what has no picture of its own but shares a shader with what does. */
+export const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+white.needsUpdate = true;
 export function forest(scene: THREE.Scene, photo: Photos) {
   const r = random(1), flat = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ roughness: 1, ...o });
   const all = plants(), rows = new Map<number, Plant[]>();
@@ -211,11 +219,13 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   /** Plants change with the distance ahead of the camera, each on its own: branch by branch the 'far' crown draws back into the trunk and the 'near' one grows; 'low' plants grow out of the haze. */
   type Swap = 'near' | 'far' | 'low';
   const NEAR = 26, LOW = 95;
-  const swap = (s: { vertexShader: string }, how: Swap) => {
-    const size = how === 'low' ? `transformed *= smoothstep(${LOW}.0, ${LOW - 30}.0, away);`
-      : `float grown = smoothstep(root.y * 0.7, root.y * 0.7 + 0.3, (${NEAR}.0 - away) / 11.0); transformed = mix(vec3(0.0, root.x, 0.0), transformed, ${how === 'near' ? 'grown' : '1.0 - grown'});`;
-    s.vertexShader = s.vertexShader.replace('void main() {', `${how === 'low' ? '' : 'attribute vec2 root;\n'}void main() { float away = length((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz - cameraPosition.xz);`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\n ${size}`);
+  const HOW = [undefined, 'near', 'far', 'low'];
+  const swap = (s: { uniforms: Record<string, THREE.IUniform>; vertexShader: string }, how?: Swap) => { // one shader for all of them: each shader costs the first visit a tenth of a second
+    s.uniforms.how = { value: HOW.indexOf(how) };
+    s.vertexShader = s.vertexShader.replace('void main() {', 'uniform int how; attribute vec2 root;\nvoid main() { float away = length((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz - cameraPosition.xz);')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+ if (how == 3) transformed *= smoothstep(${LOW}.0, ${LOW - 30}.0, away);
+ else if (how > 0) { float grown = smoothstep(root.y * 0.7, root.y * 0.7 + 0.3, (${NEAR}.0 - away) / 11.0); transformed = mix(vec3(0.0, root.x, 0.0), transformed, how == 1 ? grown : 1.0 - grown); }`);
   };
   /** Strip from z0 to z1 along the course, `up` metres above it; one texture tile is `tile` metres. */
   function strip(z0: number, z1: number, up: number, mat: THREE.Material, tile: [number, number] = [1, 1], x0 = X0, x1 = X1) {
@@ -295,15 +305,15 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   const leaf = (map: THREE.Texture, how?: Swap) => {
     const m = flat({ map, vertexColors: true, alphaTest: 0.35, side: THREE.DoubleSide });
     m.alphaToCoverage = true;
-    m.customProgramCacheKey = () => `leaf ${how}`;
-    m.onBeforeCompile = (s) => { clear(s); if (how) swap(s, how); s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')) // lit by its own normals from both sides
+    m.onBeforeCompile = (s) => { clear(s); swap(s, how); s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')) // lit by its own normals from both sides
       .replace('#include <map_fragment>', '#include <map_fragment>\n vec2 px = fwidth(vMapUv) * vec2(textureSize(map, 0)); diffuseColor.a *= 1.0 + 0.45 * max(0.0, log2(max(px.x, px.y)));')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.directDiffuse *= 1.0 + 0.7 * pow(max(0.0, dot(normalize(-vViewPosition), directionalLights[0].direction)), 3.0);'); }; // needles and blades glow against the sun; // small mipmaps lose alpha: far crowns stay dense
     return m;
   };
   const wood = flat({ vertexColors: true, map: photo.bark, normalMap: photo.barkRelief });
   wood.onBeforeCompile = clear;
-  const stone = flat({ vertexColors: true, normalMap: photo.earthRelief, normalScale: new THREE.Vector2(1.5, 1.5) }), blade = leaf(photo.grass, 'low'), lace = leaf(photo.fern, 'low');
+  const stone = flat({ vertexColors: true, map: white, normalMap: photo.earthRelief, normalScale: new THREE.Vector2(1.5, 1.5) }), blade = leaf(photo.grass, 'low'), lace = leaf(photo.fern, 'low');
+  stone.onBeforeCompile = clear;
   const DEEP = 17; // trees further aside are never seen close
   const trees = ([['near', true], ['far', false], [undefined, false]] as const).map(([how, near]) => ({ how, near, fir: spruce(near), tall: pine(near), needle: leaf(photo.branch, how) }));
   type Look = { kind: Kind; how?: Swap; deep?: boolean; parts: [THREE.BufferGeometry, THREE.Material][]; from: THREE.Color; to: THREE.Color };
@@ -318,7 +328,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
     { kind: 'rock', parts: [[rock(), stone]], ...tones([0.16, 0.165, 0.15], [0.27, 0.25, 0.21]) },
   ];
   const hidden = (p: Plant) => (p.x > PARK.x0 - 14 ? away(p.x, p.z) > 7 : Math.abs(p.z) > DEEP), seen = all.filter((p) => Math.abs(p.z) < 36 /* deeper trees are hidden behind these */ || (p.x > PARK.x0 - 14 && away(p.x, p.z) < 26));
-  const at = new THREE.Object3D(), color = new THREE.Color(), white = new THREE.Color('#ffffff');
+  const at = new THREE.Object3D(), color = new THREE.Color(), pure = new THREE.Color('#ffffff');
   const swaps: { m: THREE.Object3D; x: number; to: number }[] = []; // how far from the camera each one is needed
   for (let x = X0; x < X1; x += CHUNK) {
     const bed = seen.filter((p) => p.x >= x && p.x < x + CHUNK);
@@ -333,7 +343,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
           at.scale.set(p.size, p.size * (0.9 + p.tone * 0.3), p.size);
           at.updateMatrix();
           m.setMatrixAt(i, at.matrix);
-          m.setColorAt(i, mat === wood ? white : color.copy(from).lerp(to, p.tone));
+          m.setColorAt(i, mat === wood ? pure : color.copy(from).lerp(to, p.tone));
         });
         m.castShadow = how !== 'low' && how !== 'near' && !deep; // deep in the wood nobody sees it; the shade of a tree stays the same when the tree changes
         m.receiveShadow = true;

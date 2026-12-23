@@ -43,7 +43,7 @@ export class Figure {
     const H = (this.H = height * 10), k = H / TALL, { hip, shoulder } = pose;
     const bones = BONES.map(() => new THREE.Bone()), [trunk, head, thighR, thighL, calfR, calfL, upperR, upperL, foreR, foreL] = bones as [THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone];
     this.group.add(...bones);
-    for (const cloth of [this.m.top, this.m.shorts]) cloth.onBeforeCompile = (s) => { // stripes in the frame's colour, zip and sleeve seams, drawn sharp at any distance
+    for (const cloth of Object.values(this.m)) cloth.onBeforeCompile = (s) => { // stripes in the frame's colour, zip and sleeve seams, drawn sharp at any distance; skin and shoes have no marks but share the shader
       s.uniforms.trim = { value: (this.m.accent as THREE.MeshStandardMaterial).color };
       s.vertexShader = s.vertexShader.replace('void main() {', 'attribute vec3 mark; varying vec3 vMark;\nvoid main() { vMark = mark;');
       s.fragmentShader = s.fragmentShader.replace('void main() {', 'uniform vec3 trim; varying vec3 vMark;\nvoid main() {').replace('#include <map_fragment>', `#include <map_fragment>
