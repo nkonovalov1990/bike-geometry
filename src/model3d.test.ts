@@ -16,8 +16,9 @@ describe('buildModel', () => {
     expect([f.rim, f.tire, r.rim, r.tire]).toEqual([622, 28, 622, 28]);
   });
 
-  it('down tube goes from the BB to the head tube bottom', () => {
-    expect(get<'tube'>(m, 'downTube').path).toEqual([[0, 0, 0], [p.htBottom.x, p.htBottom.y, 0]]);
+  it('down tube goes from the BB to the head tube bottom when the tyre leaves room', () => {
+    const b = { ...ROAD, stack: 640 }, q = points(b);
+    expect(get<'tube'>(buildModel(b), 'downTube').path).toEqual([[0, 0, 0], [q.htBottom.x, q.htBottom.y, 0]]);
   });
 
   it('fork legs end at the front axle, 50 mm either side', () => {

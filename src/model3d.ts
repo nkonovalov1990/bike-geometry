@@ -69,6 +69,19 @@ function chainPath(axle: Pt, R: number, r: number, pTop: Pt, pBot: Pt, ringZ: nu
   ];
 }
 
+const TYRE_GAP = 5; // mm between a tyre and the frame
+
+/** Stay from a dropout to `end`, bowed out to `clear` where it passes the tyre; straight when it already clears. */
+function stayPath(axle: Pt, end: Pt, zAxle: number, zEnd: number, clear: number, rim: number, tire: number): V3[] {
+  const len = Math.hypot(end.x - axle.x, end.y - axle.y);
+  const at = (d: number, z: number): V3 => [axle.x + ((end.x - axle.x) * d) / len, axle.y + ((end.y - axle.y) * d) / len, z];
+  const passes = [0.2, 0.8].map((k) => rim / 2 + k * tire).filter((d) => d < len - 10); // around the tyre's widest circle
+  const bowed = passes.some((d) => zAxle + ((zEnd - zAxle) * d) / len < clear);
+  return [at(0, zAxle), ...(bowed ? passes.map((d) => at(d, Math.max(clear, zAxle + ((zEnd - zAxle) * d) / len))) : []), [end.x, end.y, zEnd]];
+}
+const mirror = (path: V3[], side: number): V3[] => path.map(([x, y, z]) => [x, y, z * side]);
+const distToLine = (q: Pt, a: Pt, b: Pt) => Math.abs((b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x)) / Math.hypot(b.x - a.x, b.y - a.y);
+
 export function buildModel(b: Base, rider?: Rider, cockpit: Cockpit = DEFAULT_COCKPIT): Part[] {
   const p = points(b);
   const d = derived(b);
@@ -82,19 +95,30 @@ export function buildModel(b: Base, rider?: Rider, cockpit: Cockpit = DEFAULT_CO
   // Frame
   tube('headTube', [v(p.htTop), v(p.htBottom)], [20, 25]);
   tube('topTube', [v(p.topTubeJoint), v(p.htTop)], [17, 17]);
-  tube('downTube', [v(p.bb), v(p.htBottom)], [24, 24]);
-  tube('seatTube', [v(p.bb), v(p.seatTop)], [16, 16]);
-  tube('bbShell', [[0, 0, -34], [0, 0, 34]], [23, 23]);
+  // The down tube meets the head tube higher up when the front tyre would touch it.
+  let dtTop = p.htBottom;
+  for (let k = 5; k <= b.headTube - 40 && distToLine(p.frontAxle, p.bb, dtTop) < p.frontRadius + 24 + TYRE_GAP; k += 5) dtTop = add(p.htBottom, up, k);
+  tube('downTube', [v(p.bb), v(dtTop)], [24, 24]);
+  // The seat tube bends forward around a rear tyre that would touch it.
+  const foot = p.rearAxle.x * seat.x + p.rearAxle.y * seat.y; // where along the seat tube the tyre comes closest
+  const bend = p.rearRadius + 16 + TYRE_GAP - distToLine(p.rearAxle, p.bb, p.seatTop);
+  const bends = bend > 0 && foot > 60 && foot < b.seatTube - 100;
+  tube('seatTube', [v(p.bb), ...(bends ? [v(add(onSeat(foot), { x: Math.sin(s), y: Math.cos(s) }, bend)), v(onSeat(b.seatTube - 70))] : []), v(p.seatTop)], [16, 16]);
+  // Stays bow out around the rear tyre; the cranks move out with them so the rings clear the chainstay.
+  const stayZ = b.tireRear / 2 + TYRE_GAP + 9;
+  const q = Math.max(0, stayZ - 35);
+  tube('bbShell', [[0, 0, -34 - q], [0, 0, 34 + q]], [23, 23]);
+  const forkZ = Math.max(50, b.tireFront / 2 + TYRE_GAP + 16);
   const junction = onSeat(b.seatTube - Math.max(40, b.topTubeDrop));
   for (const [side, z] of [['R', 1], ['L', -1]] as const) {
-    tube(`chainstay${side}`, [v(p.rearAxle, 67 * z), [0, 0, 35 * z]], [11, 8]);
-    tube(`seatstay${side}`, [v(p.rearAxle, 67 * z), v(junction, 10 * z)], [8, 8]);
+    tube(`chainstay${side}`, mirror(stayPath(p.rearAxle, p.bb, 67, 35, stayZ, b.rimRear, b.tireRear), z), [11, 8]);
+    tube(`seatstay${side}`, mirror(stayPath(p.rearAxle, junction, 67, 10, stayZ, b.rimRear, b.tireRear), z), [8, 8]);
     parts.push({ kind: 'box', id: `dropout${side}`, center: v(p.rearAxle, 67 * z), size: [40, 30, 8], mat: 'frame' });
     // Fork: straight down the steering axis, then bends forward to the axle.
-    const bend = add(p.crown, { x: -up.x, y: -up.y }, 0.6 * d.forkLength);
-    tube(`fork${side}`, [v(p.crown, 50 * z), v(bend, 50 * z), v(p.frontAxle, 50 * z)], [16, 9]);
+    const elbow = add(p.crown, { x: -up.x, y: -up.y }, 0.6 * d.forkLength);
+    tube(`fork${side}`, [v(p.crown, forkZ * z), v(elbow, forkZ * z), v(p.frontAxle, 50 * z)], [16, 9]);
   }
-  parts.push({ kind: 'box', id: 'forkCrown', center: v(p.crown), size: [40, 30, 120], mat: 'frame' });
+  parts.push({ kind: 'box', id: 'forkCrown', center: v(p.crown), size: [40, 30, 2 * forkZ + 20], mat: 'frame' });
 
   // Cockpit: spacer rings (10 mm, then a 5 mm one), clamp 40 mm tall, 5 mm top cap on the steerer.
   const alongSteer = (k: number) => v(add(p.htTop, up, k));
@@ -118,22 +142,22 @@ export function buildModel(b: Base, rider?: Rider, cockpit: Cockpit = DEFAULT_CO
   parts.push({ kind: 'box', id: 'caliperRear', center: [p.rearAxle.x + 60, p.rearAxle.y + 40, -70], size: [50, 30, 25], mat: 'metal' });
 
   // Drivetrain
-  parts.push({ kind: 'ring', id: 'chainring50', center: [0, 0, 47], teeth: 50 });
-  parts.push({ kind: 'ring', id: 'chainring34', center: [0, 0, 40], teeth: 34 });
+  parts.push({ kind: 'ring', id: 'chainring50', center: [0, 0, 47 + q], teeth: 50 });
+  parts.push({ kind: 'ring', id: 'chainring34', center: [0, 0, 40 + q], teeth: 34 });
   COGS.forEach((t, i) => parts.push({ kind: 'ring', id: `cog${t}`, center: v(p.rearAxle, 20 + (i * 40) / (COGS.length - 1)), teeth: t }));
   const crankDir = { x: Math.cos(rad(-30)), y: Math.sin(rad(-30)) };
   const rightEnd = add(p.bb, crankDir, 172.5), leftEnd = add(p.bb, crankDir, -172.5);
-  tube('crankR', [[0, 0, 52], v(rightEnd, 52)], [12, 9], 'metal');
-  tube('crankL', [[0, 0, -52], v(leftEnd, -52)], [12, 9], 'metal');
-  tube('pedalAxleR', [v(rightEnd, 52), v(rightEnd, 72)], [5, 5], 'metal');
-  tube('pedalAxleL', [v(leftEnd, -52), v(leftEnd, -72)], [5, 5], 'metal');
-  parts.push({ kind: 'box', id: 'pedalR', center: v(rightEnd, 107), size: [90, 15, 70], mat: 'dark' });
-  parts.push({ kind: 'box', id: 'pedalL', center: v(leftEnd, -107), size: [90, 15, 70], mat: 'dark' });
+  tube('crankR', [[0, 0, 52 + q], v(rightEnd, 52 + q)], [12, 9], 'metal');
+  tube('crankL', [[0, 0, -52 - q], v(leftEnd, -52 - q)], [12, 9], 'metal');
+  tube('pedalAxleR', [v(rightEnd, 52 + q), v(rightEnd, 72 + q)], [5, 5], 'metal');
+  tube('pedalAxleL', [v(leftEnd, -52 - q), v(leftEnd, -72 - q)], [5, 5], 'metal');
+  parts.push({ kind: 'box', id: 'pedalR', center: v(rightEnd, 107 + q), size: [90, 15, 70], mat: 'dark' });
+  parts.push({ kind: 'box', id: 'pedalL', center: v(leftEnd, -107 - q), size: [90, 15, 70], mat: 'dark' });
   const pulleyTop: Pt = { x: p.rearAxle.x + 10, y: p.rearAxle.y - 45 };
   const pulleyBottom: Pt = { x: p.rearAxle.x + 10, y: p.rearAxle.y - 95 };
   parts.push({ kind: 'box', id: 'derailleur', center: [pulleyTop.x, (pulleyTop.y + pulleyBottom.y) / 2, 55], size: [25, 80, 12], mat: 'metal' });
   const ring = pitchRadius(50), cog = pitchRadius(17), cogZ = 20 + (6 * 40) / (COGS.length - 1);
-  parts.push({ kind: 'chain', id: 'chain', path: chainPath(p.rearAxle, ring, cog, pulleyTop, pulleyBottom, 47, cogZ) });
+  parts.push({ kind: 'chain', id: 'chain', path: chainPath(p.rearAxle, ring, cog, pulleyTop, pulleyBottom, 47 + q, cogZ) });
 
   // Seat
   const saddleDist = rider ? 0.883 * inseamMm(rider) : b.seatTube + 200;

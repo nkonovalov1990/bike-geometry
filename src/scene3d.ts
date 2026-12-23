@@ -297,7 +297,7 @@ function buildRing(p: Of<'ring'>, c: Ctx) {
       g.add(m, b);
     }
     g.add(zCyl(c, c.mats.dark, 24, 1, 9, 48));
-    g.add(zCyl(c, c.mats.steel, 12, -p.center[2] - 52, -p.center[2] + 52, 32));
+    g.add(zCyl(c, c.mats.steel, 12, -2 * p.center[2] - 5, 5, 32));
   }
   return g;
 }

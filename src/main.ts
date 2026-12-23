@@ -125,17 +125,26 @@ function radar(ms: Metric[], near: Archetype): string {
     <p class="why">Заливка — этот байк, пунктир — ${near.name}. Центр — левый край шкалы, край — правый.</p>`;
 }
 let charView: 'scales' | 'radar' = 'scales';
+let charOpen = true;
 function drawCharacter() {
+  character.classList.toggle('closed', !charOpen);
+  const title = `<h2><button type="button" class="char-toggle" aria-expanded="${charOpen}">Ride character</button></h2>`;
+  if (!charOpen) return void (character.innerHTML = title);
   const ms = metrics(state.base);
   const [n1, n2] = nearest(ms);
   const toe = toeClearance(state.base);
   const tab = (v: typeof charView, label: string) => `<button type="button" role="tab" data-view="${v}" aria-selected="${charView === v}">${label}</button>`;
-  character.innerHTML = `<div class="char-head"><h2>Ride character</h2><div class="view-tabs" role="tablist" aria-label="Character view">${tab('scales', 'Scales')}${tab('radar', 'Radar')}</div></div>
+  character.innerHTML = `<div class="char-head">${title}<div class="view-tabs" role="tablist" aria-label="Character view">${tab('scales', 'Scales')}${tab('radar', 'Radar')}</div></div>
     <p class="tags">Похоже на: <b>${n1!.name}</b><b>${n2!.name}</b></p>
     <p class="why${toe < 0 ? ' warnline' : ''}">${toe < 0 ? `Носок может задеть переднее колесо в повороте (≈${fmt0(-toe)} мм)` : `Запас от носка до переднего колеса ≈${fmt0(toe)} мм`}</p>
     ${charView === 'radar' ? radar(ms, n1!) : ms.map((m) => scale(m, n1!)).join('')}`;
 }
 character.addEventListener('click', (e) => {
+  if ((e.target as Element).closest('.char-toggle')) {
+    charOpen = !charOpen;
+    drawCharacter();
+    return character.querySelector<HTMLElement>('.char-toggle')!.focus();
+  }
   const v = (e.target as Element).closest<HTMLElement>('[data-view]')?.dataset.view as typeof charView | undefined;
   if (!v || v === charView) return;
   charView = v;
