@@ -1,0 +1,36 @@
+import { expect, it } from 'vitest';
+import { curve } from './figure';
+import { ground, half, plants } from './forest';
+import { GATES, bump, height, middle, narrow, start } from './physics';
+
+it('nothing grows on the course or where the camera moves', () => {
+  const all = plants();
+  expect(all.length).toBeGreaterThan(2000);
+  for (const p of all) {
+    const off = Math.abs(p.z - middle(p.x)), tree = (p.kind === 'spruce' || p.kind === 'pine') && p.size > 0.4, where = `${p.kind} at ${p.x}, ${p.z}`;
+    expect(off, where).toBeGreaterThan(half(p.x));
+    if (tree && p.x > 30 && p.x < 155) expect(off, where).toBeGreaterThan(p.kind === 'pine' ? 1.5 : 4.9); // the camera follows the path under the pines
+    else if (tree) expect(p.z < -10 || p.z > 12.9, where).toBe(true);
+  }
+  expect(plants()).toEqual(all); // the same forest every time
+});
+it('the ground meets the road without a step', () => {
+  for (const x of [0, 200, 300]) for (const z of [-9, -4.6, 0, 4.6, 9]) expect(ground(x, z)).toBe(height(x));
+});
+it('a profile passes through its points and stays between its ends', () => {
+  const rows = [[0, 10], [0.5, 20], [1, 12]];
+  expect([0, 0.5, 1, -1, 2].map((t) => curve(rows, t)[0])).toEqual([10, 20, 12, 10, 12]);
+});
+it('the path goes through every slalom gate and joins the road', () => {
+  for (const g of GATES) if (!g.fast) { expect(middle(g.x)).toBeCloseTo(g.z); expect(narrow(g.x)).toBe(1); }
+  for (const x of [0, 20, 165, 300]) { expect(middle(x)).toBeCloseTo(0); expect(narrow(x)).toBe(0); }
+});
+it('a trunk stops the bike and lets it go on', () => {
+  const o = { ...start(), x: 9.7, z: 0.1, v: 8, lean: 0.4 };
+  bump(o, [{ x: 10, z: 0 }]);
+  expect(o.v).toBe(2);
+  expect(Math.hypot(o.x - 10, o.z)).toBeCloseTo(0.42);
+  const free = { ...start(), x: 9, z: 0, v: 8 };
+  bump(free, [{ x: 10, z: 0 }]);
+  expect(free.v).toBe(8);
+});

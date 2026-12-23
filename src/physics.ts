@@ -10,14 +10,14 @@ export const TORSO = 0.3, UPPER_ARM = 0.186, FOREARM = 0.197; // shares of body 
 type Pt = { x: number; y: number };
 const rad = (d: number) => (d * Math.PI) / 180, clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 
-export type Pose = { hip: Pt; shoulder: Pt; hand: Pt & { z: number } };
-/** Where the rider sits, mm from the bottom bracket; hand.z is half the distance between the hands. */
+export type Pose = { hip: Pt; shoulder: Pt; hand: Pt & { z: number; sweep: number } };
+/** Where the rider sits, mm from the bottom bracket; hand.z is half the distance between the hands, hand.sweep the grip's angle to the bike's cross axis. */
 export function pose(base: Base, rider: Rider, cockpit?: Cockpit): Pose {
   const parts = buildModel(base, rider, cockpit), H = rider.height * 10;
   const saddle = parts.find((x) => x.kind === 'saddle')!, bar = parts.find((x) => x.kind === 'bar')!;
   const drop = bar.style === 'road' || bar.style === 'gravel', z = bar.width / 2 - (drop ? 0 : 65), sweep = Math.tan(rad(bar.backsweep));
   const hip = { x: saddle.top[0], y: saddle.top[1] + 90 };
-  const hand = { x: bar.center[0] + (drop ? bar.reach : bar.style === 'moloko' ? 64 - sweep * (z - 191) : -sweep * (z - 60)), y: bar.center[1] + 20 + bar.rise, z };
+  const hand = { x: bar.center[0] + (drop ? bar.reach : bar.style === 'moloko' ? 64 - sweep * (z - 191) : -sweep * (z - 60)), y: bar.center[1] + 20 + bar.rise, z, sweep: drop ? Math.PI / 2 : rad(bar.backsweep) };
   // shoulder: torso from the hip, slightly bent arms from the hands
   const torso = TORSO * H, arm = 0.94 * (UPPER_ARM + FOREARM) * H, dx = hand.x - hip.x, dy = hand.y - hip.y, reach = clamp(Math.hypot(dx, dy), Math.abs(torso - arm) + 1, torso + arm - 1);
   const k = Math.atan2(dy, dx) + Math.acos((torso ** 2 + reach ** 2 - arm ** 2) / (2 * torso * reach));
@@ -65,6 +65,25 @@ const SWEEPS: Gate[] = Array.from({ length: 4 }, (_, i) => ({ x: 274 + i * 28, z
 export const GATES = [...SLALOM, ...SWEEPS];
 export const smooth = (x: number, a: number, b: number) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 export const grade = (x: number) => MAX_GRADE * smooth(x, RAMP, RAMP + 36) * (1 - smooth(x, TOP - 9, TOP)) - 0.135 * smooth(x, DROP, DROP + 12) * (1 - smooth(x, FOOT - 14, FOOT));
+/** 0 on the gravel road, 1 on the footpath the slalom follows between the trees. */
+export const narrow = (x: number) => smooth(x, 22, 35) * (1 - smooth(x, 148, 162));
+/** Middle of the track: the path winds through the slalom gates, the road is straight. */
+export function middle(x: number): number {
+  const i = SLALOM.findIndex((g) => g.x > x), b = SLALOM[i] ?? { x: 160, z: 0 }, a = i < 0 ? SLALOM.at(-1)! : SLALOM[i - 1] ?? { x: 25, z: 0 };
+  return a.z + (b.z - a.z) * smooth(x, a.x, b.x);
+}
+export const TRUNK = 0.42; // half a bar and half a trunk, m
+/** A trunk in the way: the bike glances off to the nearer side and loses its speed. */
+export function bump(o: State, trunks: readonly { x: number; z: number }[]) {
+  for (const t of trunks) {
+    const dx = o.x - t.x, dz = o.z - t.z;
+    if (Math.hypot(dx, dz) >= TRUNK) continue;
+    o.z = t.z + (dz < 0 ? -1 : 1) * Math.sqrt(TRUNK ** 2 - dx ** 2);
+    o.v = Math.min(o.v, 2);
+    o.yaw *= 0.5;
+    o.lean = o.leanRate = 0;
+  }
+}
 const STEP = 0.25, table = [0];
 for (let x = 0; x < 560; x += STEP) table.push(table.at(-1)! + grade(x + STEP / 2) * STEP);
 export const height = (x: number) => { const i = clamp(x / STEP, 0, table.length - 1.001), k = Math.floor(i); return table[k]! + (table[k + 1]! - table[k]!) * (i - k); };

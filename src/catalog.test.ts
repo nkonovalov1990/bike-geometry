@@ -32,7 +32,7 @@ describe('search', () => {
   const names = (q: string, h?: number) => search(q, h).map((x) => x.bike.name);
   const best = (q: string, h?: number) => MODELS[search(q, h)[0]!.best]!.name;
   it('finds by brand, name, trim, in either alphabet', () => {
-    expect(names('')).toHaveLength(136);
+    expect(names('')).toHaveLength(138);
     expect(names('shulz')).toHaveLength(25);
     expect(names('шульц')).toEqual(names('shulz'));
     expect(names('surly')).toHaveLength(42);
@@ -42,6 +42,8 @@ describe('search', () => {
     expect(names('kukisvum')).toEqual(['Shulz Кукисвумчорр 25-й километр']);
     expect(names('dont cry')).toEqual(['Shulz Boys Don’t Cry']);
     expect(names('crm1 2024')).toEqual(['Outleap Rudeway CRM 2024', 'Outleap Hardway CRM 2024']);
+    expect(names('бенно')).toEqual(['Benno Boost']);
+    for (const q of ['riese muller', 'Riese Müller', 'ризе мюллер', 'multicharger']) expect(names(q)).toEqual(['Riese & Müller Multicharger3']);
     expect(names('nothing')).toEqual([]);
   });
   it('picks the size named in the query', () => {

@@ -193,6 +193,13 @@ export const CHARTS: readonly Chart[] = [
   { bike: 'Surly Big Easy 2019', note: 'электро', sizes: ['S', 'M', 'L'], wheel: [559, 64], stack: [567, 595, 623], reach: [411, 431, 448], tt: [590, 620, 645], seatTube: [406, 432, 508], headAngle: 69, seatAngle: 72.5, headTube: [150, 180, 210], bbDrop: 40, chainstay: 821, wheelbase: [1480, 1512, 1539], forkOffset: 43, forkLength: 420, standover: [723, 771, 821], midStandover: true },
   { bike: 'Surly Skid Loader', note: 'электро', sizes: ['S', 'M', 'L'], tall: ['147-175', '157-185', '167-195'], wheel: [584, 64], stack: [597.6, 625.4, 653.2], reach: [398.6, 424.7, 450.3], tt: [570, 610, 650], seatTube: [471, 471, 500], headAngle: 68, seatAngle: [74, 73.5, 73], headTube: [170, 200, 230], bbDrop: 60, chainstay: 535, wheelbase: [1201.4, 1238.7, 1275.5], forkOffset: 50, forkLength: 417, standover: [695, 732, 745], midStandover: true },
   { bike: 'Surly Skid Loader Bathwater Gray', note: 'электро, первое поколение', sizes: ['S', 'M', 'L'], tall: ['150-183', '160-191', '168-198'], wheel: [584, 64], stack: [593, 616, 640], reach: [373, 401, 428], tt: [560, 595, 630], seatTube: [445, 445, 500], headAngle: 69, seatAngle: 72.5, headTube: [160, 185, 210], bbDrop: 60, chainstay: 530, wheelbase: [1153, 1190, 1226], forkOffset: 50, forkLength: 420, standover: [709, 743, 780], midStandover: true },
+  // ---------- cargo e-bikes ----------
+  // Benno's Boost E drawing prints seat tube, top tube, wheelbase and standover; the rest is measured on that drawing, scaled by its wheelbase.
+  // It takes standover (740 and 660) 58 mm ahead of the bottom bracket; here it is brought back above the bottom bracket along the top tube.
+  { bike: 'Benno Boost', note: 'электро', sizes: ['Regular', 'Easy On'], tall: ['155-188', '155-188'], wheel: [507, 66], stack: 620, reach: 402, tt: 630, seatTube: 485, headAngle: 69.5, seatAngle: 69.5, headTube: 230, bbDrop: 47, chainstay: 610, wheelbase: 1256, standover: [710, 613] },
+  // r-m.de, in whole centimetres; fork offset follows from the published trail, bottom bracket drop from its 29 cm height. Its 49 cm standover
+  // is not at the top tube, so top tube height is read off the side photo of size 51; its "top tube length" is not the effective one.
+  { bike: 'Riese & Müller Multicharger3', note: 'электро', sizes: ['47', '51'], wheel: [559, 55], stack: [630, 640], reach: [400, 430], seatTube: [470, 510], headAngle: [69, 70], seatAngle: 74.5, headTube: [165, 170], bbDrop: 45, chainstay: 560, wheelbase: [1230, 1240], forkOffset: 42, standover: [720, 753] },
 ];
 
 const FIRST: readonly Pick<Model, 'bike' | 'size' | 'paint' | 'tall' | 'base'>[] = [

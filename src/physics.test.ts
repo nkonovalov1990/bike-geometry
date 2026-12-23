@@ -2,8 +2,9 @@ import { Vector3 } from 'three';
 import { expect, it } from 'vitest';
 import { MODELS } from './catalog';
 import { joint } from './figure';
+import { plants } from './forest';
 import { DEFAULTS } from './geometry';
-import { GATES, LINE, TOP, braking, MAX_LEAN, climbLimit, flipTime, smooth, spec, start, step, turnRadius, type Keys, type State } from './physics';
+import { GATES, LINE, TOP, braking, bump, MAX_LEAN, climbLimit, flipTime, smooth, spec, start, step, turnRadius, type Keys, type State } from './physics';
 
 const rider = { height: 178 }, bike = (n: string) => MODELS.find((m) => m.name === n)!.base;
 const kona = MODELS[0]!.base;
@@ -44,13 +45,15 @@ it('no bike of the catalogue loops over or gets stuck on the climb', () => {
   expect(stuck).toEqual([]);
 });
 it('a rider can clear the slalom, and the climb lifts the short bike only', () => {
+  const trunks = plants().filter((p) => p.kind === 'pine' || p.kind === 'spruce');
   const run = (b: typeof kona) => {
-    const s = spec(b, 1.8, rider), o = start(); let gates = 0, lifted = 0;
-    for (let t = 0; o.x < LINE && t < 90; t += 1 / 120) { const x = o.x; step(o, s, pilot(o), 1 / 120); if (GATES.some((g) => x < g.x && o.x >= g.x && Math.abs(o.z - g.z) < g.half)) gates++; if (o.x < TOP && o.lift > 0.02) lifted += 1 / 120; }
-    return { gates, lifted };
+    const s = spec(b, 1.8, rider), o = start(); let gates = 0, lifted = 0, hits = 0;
+    for (let t = 0; o.x < LINE && t < 90; t += 1 / 120) { const x = o.x; step(o, s, pilot(o), 1 / 120); const v = o.v; bump(o, trunks); if (o.v < v) hits++; if (GATES.some((g) => x < g.x && o.x >= g.x && Math.abs(o.z - g.z) < g.half)) gates++; if (o.x < TOP && o.lift > 0.02) lifted += 1 / 120; }
+    return { gates, lifted, hits };
   };
   const k = run(kona), d = run(bike('Surly Big Dummy L'));
   expect(k.gates).toBe(GATES.length);
+  expect(k.hits).toBe(0); // the path between the trees is wide enough
   expect(k.lifted).toBeGreaterThan(0.5);
   expect(d.lifted).toBe(0);
 });

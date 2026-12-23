@@ -195,7 +195,7 @@ select { height: 28px; padding: 0 8px; border: 0; border-radius: calc(7px * var(
 .toe.bad { color: var(--warn); }
 
 /* ---------- ride: the scene over a status bar, its own panel instead of the parameters ---------- */
-:root { --sky: light-dark(#eef1f3, #17181b); --land: light-dark(#dfe3df, #1d1f21); --road: light-dark(#f4f4f2, #2a2b2f); --grid: light-dark(#bdbdb8, #4a4b52); --ok: light-dark(#1f9d55, #3ecf7c); --miss: light-dark(#a8a8a4, #6a6a6e); --skin: light-dark(#c9a48a, #b08d75); --jersey: light-dark(#f7f7f5, #dcdcd8); --shorts: light-dark(#2b2d33, #3a3d45); --shoe: light-dark(#18181a, #0f1012); }
+:root { --sky: light-dark(#cfdcdf, #141c22); --ok: light-dark(#1f9d55, #3ecf7c); --miss: light-dark(#a8a8a4, #6a6a6e); --skin: #c99a7c; --jersey: #f4f4f0; --shorts: #23262c; --shoe: #17181b; --hair: #3a2618; }
 .ride, .ride-panel { display: none; }
 .riding .stage { background: var(--surface); }
 .riding .scene, .riding .drawing, .riding .tabs, .riding .panel, .riding .context { display: none; }
