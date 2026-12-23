@@ -158,6 +158,9 @@ select { height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background
 .vs-head i.dash { border-top: 2px dashed var(--ink); }
 .vs-head .seg { margin-top: 10px; }
 .vs-head .seg button { flex: 1; height: 26px; font-size: 13px; }
+.align { display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap; margin-top: 8px; color: var(--ink-2); font-size: 13px; }
+.align .seg { margin-top: 0; }
+.vs-head .align .seg button { flex: none; padding: 0 7px; }
 .vs { width: 100%; border-collapse: collapse; font-size: 13px; }
 .vs th, .vs td { height: 26px; padding: 0 0 0 8px; text-align: right; white-space: nowrap; }
 .vs th { font-weight: 400; color: var(--ink-2); }

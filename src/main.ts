@@ -4,7 +4,7 @@ import { conflicts, isFitKey, scaledRange, type BikeType, type Rider } from './f
 import { HELP, helpHtml } from './help';
 import { BAR_LIMITS, BAR_PRESETS, BAR_STYLES, COCKPIT_LIMITS, DEFAULT_COCKPIT, buildModel, type BarDims, type BarStyle, type Cockpit } from './model3d';
 import { ARCHETYPES, metrics, nearest, scalePos, toeClearance, type MetricKey } from './character';
-import { ghost, highlight, render } from './render';
+import { type Align, alignShift, ghost, highlight, render } from './render';
 import { randomBike } from './random';
 import { solve } from './solver';
 import { decode, encode } from './url';
@@ -25,6 +25,7 @@ const locks = init.locks;
 let rider: Rider | undefined = init.rider;
 let view: '2d' | '3d' = init.view ?? '2d';
 let vs = init.vs; // index of the model the current bike is compared with
+let align: Align = init.align ?? 'bb';
 let geoView: 'table' | 'edit' = 'table'; // the frame tab while comparing
 let tab = 'geo';
 let group = 'pos';
@@ -59,8 +60,8 @@ let artKey = '', modelKey = '';
 function drawStage() {
   if (view === '2d') {
     const issues = rider ? conflicts(cur.base, rider) : new Map<FieldKey, string>();
-    const key = JSON.stringify([cur.base, rider, vs]);
-    if (key !== artKey) { artKey = key; hideTip(); render(art, cur.base, new Set(issues.keys())); if (vs !== undefined) ghost(art, MODELS[vs]!.base); }
+    const key = JSON.stringify([cur.base, rider, vs, align]);
+    if (key !== artKey) { artKey = key; hideTip(); render(art, cur.base, new Set(issues.keys())); if (vs !== undefined) { const other = MODELS[vs]!.base; ghost(art, other, alignShift(cur.base, other, align)); } }
     highlight(art, cur.base, active);
     return;
   }
@@ -105,7 +106,7 @@ function edit(edits: [FieldKey, number][], from: Base) {
 }
 let queued = 0, saveTimer = 0;
 const schedule = () => { queued ||= requestAnimationFrame(() => { queued = 0; update(); }); };
-const hashOf = () => encode({ base: cur.base, locks, rider, cockpit: cur.cockpit, color: cur.paint, ...(view === '3d' && { view }), ...(vs !== undefined && { vs }) });
+const hashOf = () => encode({ base: cur.base, locks, rider, cockpit: cur.cockpit, color: cur.paint, ...(view === '3d' && { view }), ...(vs !== undefined && { vs, align }) });
 const setActive = (key: FieldKey | null) => { if (key !== active) { active = key; schedule(); } };
 
 // ---------- inspector ----------
@@ -196,7 +197,7 @@ function buildPanel() {
   panel.replaceChildren();
   context.hidden = tab === 'char';
   if (tab === 'geo' && vs !== undefined) {
-    panel.append(html('vs-head', `<p><i></i>${cur.name}</p><p><i class="dash"></i>${NAMES[vs]}</p><div class="seg" role="group" aria-label="Вид раздела">${(['table', 'edit'] as const).map((v) => `<button type="button" data-geo="${v}" aria-pressed="${v === geoView}">${v === 'table' ? 'Сравнение' : 'Правка'}</button>`).join('')}</div>`));
+    panel.append(html('vs-head', `<p><i></i>${cur.name}</p><p><i class="dash"></i>${NAMES[vs]}</p><div class="align"><span id="align-label">Выровнять по</span><div class="seg" role="group" aria-labelledby="align-label">${([['bb', 'каретке'], ['ground', 'земле'], ['axles', 'осям']] as const).map(([v, t]) => `<button type="button" data-align="${v}" aria-pressed="${v === align}"${v === 'axles' ? ' title="Задние оси в одной точке"' : ''}>${t}</button>`).join('')}</div></div><div class="seg" role="group" aria-label="Вид раздела">${(['table', 'edit'] as const).map((v) => `<button type="button" data-geo="${v}" aria-pressed="${v === geoView}">${v === 'table' ? 'Сравнение' : 'Правка'}</button>`).join('')}</div>`));
     if (geoView === 'table') { const box = html('', ''); panel.append(box); cells.push(() => drawTable(box, vs!)); return; }
   }
   if (tab === 'geo') {
@@ -284,6 +285,8 @@ function drawChar() {
 panel.addEventListener('click', (e) => {
   const v = (e.target as HTMLElement).dataset.char as typeof charView | undefined;
   if (v) { charView = v; drawChar(); $<HTMLElement>(`[data-char="${v}"]`).focus(); }
+  const a = (e.target as HTMLElement).dataset.align as Align | undefined;
+  if (a) { align = a; view = '2d'; buildPanel(); update(); $<HTMLElement>(`[data-align="${a}"]`).focus(); } // the outline is on the drawing
   const g = (e.target as HTMLElement).dataset.geo as typeof geoView | undefined;
   if (g) { geoView = g; buildPanel(); update(); $<HTMLElement>(`[data-geo="${g}"]`).focus(); }
 });

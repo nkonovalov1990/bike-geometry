@@ -77,15 +77,24 @@ export function render(svg: SVGSVGElement, b: Base, warn: ReadonlySet<FieldKey> 
   for (const el of svg.querySelectorAll<SVGElement>('[data-key]')) el.classList.toggle('warn', warn.has(el.dataset.key as FieldKey));
 }
 
-/** Dashed outline of another bike under an already rendered drawing, both bikes sharing the bottom bracket. */
-export function ghost(svg: SVGSVGElement, b: Base): void {
+export type Align = 'bb' | 'ground' | 'axles';
+/** How far the compared bike moves (y up) to share the bottom bracket, the ground (bottom brackets on one vertical) or the rear axle. */
+export function alignShift(own: Base, other: Base, align: Align): Pt {
+  const a = points(own), b = points(other);
+  if (align === 'ground') return { x: 0, y: a.groundY - b.groundY };
+  if (align === 'axles') return { x: a.rearAxle.x - b.rearAxle.x, y: a.rearAxle.y - b.rearAxle.y };
+  return { x: 0, y: 0 };
+}
+
+/** Dashed outline of another bike under an already rendered drawing, moved by `d`. */
+export function ghost(svg: SVGSVGElement, b: Base, d: Pt): void {
   const p = points(b);
   const wheel = (c: Pt, r: number) => `<circle cx="${f(c.x)}" cy="${f(-c.y)}" r="${f(r)}"/>`;
   const tubes: [Pt, Pt][] = [[p.rearAxle, p.bb], [p.rearAxle, p.topTubeJoint], [p.bb, p.seatTop], [p.topTubeJoint, p.htTop], [p.bb, p.htBottom], [p.htTop, p.crown], [p.crown, p.frontAxle]];
-  svg.insertAdjacentHTML('afterbegin', `<g class="ghost" aria-hidden="true">${wheel(p.rearAxle, p.rearRadius)}${wheel(p.frontAxle, p.frontRadius)}${tubes.map(([a, c]) => line(a, c, '')).join('')}</g>`);
+  svg.insertAdjacentHTML('afterbegin', `<g class="ghost" aria-hidden="true" transform="translate(${f(d.x)} ${f(-d.y)})">${wheel(p.rearAxle, p.rearRadius)}${wheel(p.frontAxle, p.frontRadius)}${tubes.map(([a, c]) => line(a, c, '')).join('')}</g>`);
   const [x, y, w, h] = svg.getAttribute('viewBox')!.split(' ').map(Number) as [number, number, number, number]; // widen to fit both
-  const x0 = Math.min(x, p.rearAxle.x - p.rearRadius - PAD), x1 = Math.max(x + w, p.frontAxle.x + p.frontRadius + PAD);
-  const y0 = Math.min(y, -Math.max(p.htTop.y, p.seatTop.y, p.frontAxle.y + p.frontRadius) - PAD), y1 = Math.max(y + h, -p.groundY + PAD);
+  const x0 = Math.min(x, p.rearAxle.x + d.x - p.rearRadius - PAD), x1 = Math.max(x + w, p.frontAxle.x + d.x + p.frontRadius + PAD);
+  const y0 = Math.min(y, -Math.max(p.htTop.y, p.seatTop.y, p.frontAxle.y + p.frontRadius) - d.y - PAD), y1 = Math.max(y + h, -p.groundY - d.y + PAD);
   svg.setAttribute('viewBox', [x0, y0, x1 - x0, y1 - y0].map(f).join(' '));
 }
 

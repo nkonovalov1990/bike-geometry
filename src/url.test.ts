@@ -102,6 +102,8 @@ describe('url', () => {
 
   it('compared model survives a round trip; an unknown one is dropped', () => {
     expect(decode(encode({ base: { ...DEFAULTS }, locks: new Set(), vs: 0 })).vs).toBe(0);
+    expect(decode(encode({ base: { ...DEFAULTS }, locks: new Set(), vs: 0, align: 'axles' })).align).toBe('axles');
+    expect(decode('#vs=0&align=up').align).toBeUndefined();
     for (const bad of ['', '#vs=', '#vs=99', '#vs=-1', '#vs=1.5', '#vs=x']) expect(decode(bad).vs).toBeUndefined();
   });
 });

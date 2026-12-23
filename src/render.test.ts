@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DERIVED_KEYS, BASE_KEYS, MODELS, derived, points } from './geometry';
 import { ROAD } from './testing';
-import { ghost, segments } from './render';
+import { alignShift, ghost, segments } from './render';
 
 const len = (s: ReturnType<typeof segments>[number]) => ('line' in s ? Math.hypot(s.line[1].x - s.line[0].x, s.line[1].y - s.line[0].y) : NaN);
 
@@ -39,12 +39,22 @@ describe('ghost', () => {
     const svg = { insertAdjacentHTML() {}, getAttribute: () => viewBox, setAttribute: (_: string, v: string) => { viewBox = v; } } as unknown as SVGSVGElement;
     for (const { base } of MODELS) {
       viewBox = '-100 -100 200 200';
-      ghost(svg, base);
+      const d = { x: 40, y: -60 };
+      ghost(svg, base, d);
       const [x, y, w, h] = viewBox.split(' ').map(Number) as [number, number, number, number], p = points(base);
-      expect(x).toBeLessThan(p.rearAxle.x - p.rearRadius);
-      expect(x + w).toBeGreaterThan(p.frontAxle.x + p.frontRadius);
-      expect(y).toBeLessThan(-p.htTop.y);
-      expect(y + h).toBeGreaterThan(-p.groundY);
+      expect(x).toBeLessThan(p.rearAxle.x + d.x - p.rearRadius);
+      expect(x + w).toBeGreaterThan(p.frontAxle.x + d.x + p.frontRadius);
+      expect(y).toBeLessThan(-p.htTop.y - d.y);
+      expect(y + h).toBeGreaterThan(-p.groundY - d.y);
     }
+  });
+  it('lines the bikes up by the chosen point', () => {
+    const own = MODELS[0]!.base, other = MODELS[2]!.base, a = points(own), b = points(other);
+    expect(alignShift(own, other, 'bb')).toEqual({ x: 0, y: 0 });
+    const g = alignShift(own, other, 'ground'), r = alignShift(own, other, 'axles');
+    expect(g.x).toBe(0);
+    expect(b.groundY + g.y).toBeCloseTo(a.groundY);
+    expect(b.rearAxle.x + r.x).toBeCloseTo(a.rearAxle.x);
+    expect(b.rearAxle.y + r.y).toBeCloseTo(a.rearAxle.y);
   });
 });
