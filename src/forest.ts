@@ -1,7 +1,7 @@
 // The world of the ride: a gravel road through a conifer forest, narrowing to a footpath for the slalom. Metres; built once, only light and air follow the theme.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARK, SOLID, bare, surface } from './park';
+import { FLOOR, PARK, SOLID, TREES, bare, relief, surface } from './park';
 import { GATES, TRUNK, height, middle, narrow, smooth } from './physics';
 // photographs: Poly Haven, CC0
 import bark from './textures/bark.webp';
@@ -32,7 +32,7 @@ export async function photos(): Promise<Photos> {
 
 /** Towards the sun: from the right and a little ahead, so that shadows fall across the track. */
 export const SUN = new THREE.Vector3(0.3, 0.95, 0.72).normalize();
-const X0 = -60, X1 = 640, ROAD_END = PARK.x0 + 4, ROAD = 3.9, PATH = 0.62, CHUNK = 17, TAU = Math.PI * 2;
+const X0 = -60, X1 = 780, ROAD_END = PARK.x0 + 4, ROAD = 3.9, PATH = 0.62, CHUNK = 17, TAU = Math.PI * 2;
 /** The same forest every time. */
 const random = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
@@ -41,7 +41,7 @@ const away = (x: number, z: number) => Math.hypot(Math.max(0, PARK.x0 - 3 - x, x
 /** Ground level: flat across the course and in the park, rolling up into the forest beyond. */
 export function ground(x: number, z: number) {
   const out = Math.max(0, Math.abs(z) - 9), soft = out / (out + 6), side = z > 0 ? 1.7 : 0;
-  return height(x) + soft * smooth(away(x, z), 0, 14) * (out * 0.1 + 1.1 * Math.sin(x * 0.045 + side) + 0.6 * Math.sin(x * 0.13 + z * 0.11 + side) + 0.8);
+  return height(x) + (x > PARK.x0 ? relief(x, z) : 0) + soft * smooth(away(x, z), 0, 14) * (out * 0.1 + 1.1 * Math.sin(x * 0.045 + side) + 0.6 * Math.sin(x * 0.13 + z * 0.11 + side) + 0.8);
 }
 
 type Kind = 'spruce' | 'pine' | 'grass' | 'rock' | 'fern';
@@ -87,9 +87,10 @@ export function plants(): Plant[] {
     for (let row = 0; row < 9; row++) more(w() < 0.3 ? 'pine' : 'spruce', PARK.x1 + 4 + row * 3.4 + w() * 2, z + w() * 2.4, 0.75 + w() * 0.6);
     if (Math.abs(z) > 15) for (let row = 0; row < 2; row++) more(w() < 0.3 ? 'pine' : 'spruce', PARK.x0 - 4 - row * 3.4 - w() * 2, z + w() * 2, 0.75 + w() * 0.6);
   }
-  for (let i = 0; i < 9000; i++) {
-    const x = PARK.x0 - 3 + w() * (PARK.x1 - PARK.x0 + 6), z = (w() * 2 - 1) * (PARK.side + 2), level = height(PARK.x0);
-    if (bare(x, z) < 0.2 + w() * 0.3 && surface(x, z) === level && !SOLID.some((t) => Math.hypot(x - t.x, z - t.z) < t.r + 0.3)) more(Math.abs(z) > PARK.side - 4 && w() < 0.4 ? 'fern' : 'grass', x, z, 0.45 + w() * 0.6);
+  for (const t of TREES) more('pine', t.x, t.z, 0.8 + w() * 0.3);
+  for (let i = 0; i < 20000; i++) {
+    const x = PARK.x0 - 3 + w() * (PARK.x1 - PARK.x0 + 6), z = (w() * 2 - 1) * (PARK.side + 2);
+    if (bare(x, z) < 0.2 + w() * 0.3 && surface(x, z) === FLOOR + relief(x, z) && !SOLID.some((t) => Math.hypot(x - t.x, z - t.z) < t.r + 0.3)) more(Math.abs(z) > PARK.side - 4 && w() < 0.4 ? 'fern' : 'grass', x, z, 0.45 + w() * 0.6);
   }
   return open;
 }
@@ -229,7 +230,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   }
 
   // ground: moss and needles, barer beside the road
-  const zs = [0.8, 2, 3.2, 4.4, 5.2, 6.2, 7.2, 8.5, 10, 12, 15, 19, 25, 33, 45, 49, 54, 65, 95, 150], lanes = [...zs.map((z) => -z).reverse(), ...zs];
+  const zs = [0.8, 2, 3.2, 4.4, 5.2, 6.2, 7.2, 8.5, 10, 12, 15, 19, 25, 30, 35, 40, 44, 45.5, 47, 48.5, 50, 51.5, 53, 55, 58, 62, 67, 75, 95, 150], lanes = [...zs.map((z) => -z).reverse(), ...zs];
   const nx = X1 - X0, land = new THREE.PlaneGeometry(1, 1, nx, lanes.length - 1), pos = land.attributes.position!, uv = land.attributes.uv!, tint = new Float32Array(pos.count * 3);
   const pebbly = new THREE.Color(1.1, 1.55, 2.4), moss = new THREE.Color(0.4, 0.85, 0.6), brown = new THREE.Color(0.8, 0.85, 0.95), turf = new THREE.Color(0.42, 0.95, 0.5), mix = new THREE.Color(); // they tint the photograph of the forest floor
   for (let j = 0; j < lanes.length; j++) for (let i = 0; i <= nx; i++) {

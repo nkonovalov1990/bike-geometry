@@ -100,8 +100,8 @@ export const height = (x: number) => { const i = clamp(x / STEP, 0, table.length
 // ---------- one bike ----------
 export type Keys = { steer: number; gas: number; brake: number };
 export type State = { x: number; z: number; yaw: number; v: number; lean: number; leanRate: number; steer: number; steerRate: number; lift: number; liftRate: number; crank: number; rolled: number; front: number; dip: number } & Flight;
-/** Only the bike park uses these. mid is the height halfway between the wheels, tip how far the bike is still turned from the ground after a landing, up how far the rider is out of the saddle; off… is where the jump began. */
-export type Flight = { y: number; mid: number; vy: number; pitch: number; tip: number; air: number; top: number; offX: number; offZ: number; up: number; upRate: number };
+/** Only the bike park uses these. mid is the height halfway between the wheels, tip how far the bike is still turned from the ground after a landing, up how far the rider is out of the saddle; off… is where the jump began. flip and spin are what a trick has added to pitch and yaw, hands how far they are off the bar, showed for how long. */
+export type Flight = { y: number; mid: number; vy: number; pitch: number; tip: number; air: number; top: number; offX: number; offZ: number; up: number; upRate: number; flip: number; flipRate: number; spin: number; spinRate: number; hands: number; showed: number };
 /** What an arrow key asks for grows to full in 0.2 s and lets go faster. */
 export function press(asked: number, held: number, dt: number): number {
   const rate = (held ? 5 : 8) * dt;
@@ -113,7 +113,7 @@ export function guide(o: State, asked: number): number {
   const home = clamp((middle(o.x) - o.z) * 0.05, -0.08, 0.08) * (1 - Math.abs(asked)); // no key: gently towards the middle
   return clamp(Math.atan((o.v * 3 * (heading(o.x + o.v * 0.6) * 0.6 + asked * 0.2 + home - soon)) / G) / MAX_LEAN, -1, 1) || 1e-6;
 }
-export const start = (): State => ({ x: 4, z: 0, yaw: 0, v: 0, lean: 0, leanRate: 0, steer: 0, steerRate: 0, lift: 0, liftRate: 0, crank: 0, rolled: 0, front: 0.4, dip: 0, y: 0, mid: 0, vy: 0, pitch: 0, tip: 0, air: 0, top: 0, offX: 0, offZ: 0, up: 0, upRate: 0 });
+export const start = (): State => ({ x: 4, z: 0, yaw: 0, v: 0, lean: 0, leanRate: 0, steer: 0, steerRate: 0, lift: 0, liftRate: 0, crank: 0, rolled: 0, front: 0.4, dip: 0, y: 0, mid: 0, vy: 0, pitch: 0, tip: 0, air: 0, top: 0, offX: 0, offZ: 0, up: 0, upRate: 0, flip: 0, flipRate: 0, spin: 0, spinRate: 0, hands: 0, showed: 0 });
 
 /** `ramp`: free riding on a slope of this angle, off the course: no direction to come back to, a sprint on the flat, and a bike too slow for a ramp rolls back. */
 export function step(o: State, s: Spec, keys: Keys, dt: number, ramp?: number): void {
@@ -122,7 +122,7 @@ export function step(o: State, s: Spec, keys: Keys, dt: number, ramp?: number): 
   // a wheel in the air makes the rider push less, which costs speed, and lean over the bar
   const ease = clamp(1 - (o.lift - 0.06) / 0.2), forward = 0.2 * clamp((o.lift - 0.03) / 0.12);
   const pace = 1 - narrow(o.x) * clamp((o.v - 6) * 2); // no faster than 23 km/h between the trees
-  const force = keys.gas * pace * ease * Math.min((free ? 1350 : POWER) / Math.max(o.v, 0.8), free ? Math.min(320, 200 + 0.6 * Math.max(0, pull)) : Math.max(0, pull) + 20 + (45 + 110 * clamp(1 - o.v / 5)) * clamp(1 - grade(o.x) / 0.15));
+  const force = keys.gas * pace * ease * Math.min((free ? 1350 : POWER) / Math.max(o.v, 0.8), free ? Math.min(320, Math.max(200, pull + 60)) : Math.max(0, pull) + 20 + (45 + 110 * clamp(1 - o.v / 5)) * clamp(1 - grade(o.x) / 0.15));
   const drag = Math.abs(o.v) > 0.02 ? ROLL + DRAG * o.v ** 2 + keys.brake * braking(s) * M + (o.v < 0 ? 90 : 0) : 0; // rolling back, a foot drags on the ground
   o.v = Math.max(free ? -2.5 : 0, o.v + ((force - drag * Math.sign(o.v) - pull) / M) * dt);
   // the player asks for a lean; the rider's hands bring the bike there by turning the bar, and the turn follows from the bar alone

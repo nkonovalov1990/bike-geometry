@@ -122,8 +122,8 @@ export class Figure {
     return g;
   }
   /** Lays a limb from a to b with its back turned away from the bend. */
-  private place(o: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3) {
-    const y = b.clone().sub(a).normalize(), x = y.clone().cross(Z).normalize();
+  private place(o: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3, right = Z) {
+    const y = b.clone().sub(a).normalize(), x = y.clone().cross(right).normalize();
     o.position.copy(a);
     o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y)));
   }
@@ -132,8 +132,8 @@ export class Figure {
     this.place(this.trunk, a, b);
     this.head.position.copy(b).addScaledVector(b.clone().sub(a).normalize(), 88 * k).add(V(58 * k, 112 * k, 0));
   }
-  /** `up`: 0 in the saddle, 1 standing on level pedals, hips back and elbows bent. */
-  move(crank: number, steer: number, lean: number, up = 0) {
+  /** `up`: 0 in the saddle, 1 standing on level pedals, hips back and elbows bent; `free`: 1 with the arms spread, off the bar. */
+  move(crank: number, steer: number, lean: number, up = 0, free = 0) {
     const { H } = this, k = H / TALL, pose = up > 0.001 ? this.risen(up) : this.pose;
     if (up !== this.was) { this.torso(pose.hip, pose.shoulder); this.was = up; }
     const pivot = V(this.pivot.x, this.pivot.y, 0), turned = new THREE.Quaternion().setFromAxisAngle(this.axis, -steer);
@@ -141,16 +141,44 @@ export class Figure {
     for (const { side, leg, arm, foot, hand } of this.limbs) {
       const a = -Math.PI / 6 - crank + (side > 0 ? 0 : Math.PI), pedal = V(172.5 * Math.cos(a), 172.5 * Math.sin(a), side * this.pedalZ);
       foot.position.set(pedal.x, pedal.y, pedal.z);
+      foot.quaternion.identity();
       const ankle = V(pedal.x - 85 * k, pedal.y + 85 * k, pedal.z), hip = V(pose.hip.x, pose.hip.y - 15, side * 92 * k), knee = joint(hip, ankle, 0.245 * H, 0.246 * H, V(1, 0.4, 0));
       this.place(leg[0]!, hip, knee);
       this.place(leg[1]!, knee, ankle);
       const spot = (y: number) => V(pose.hand.x, pose.hand.y + y, side * pose.hand.z).sub(pivot).applyQuaternion(turned).add(pivot);
       hand.position.copy(spot(-20));
       hand.quaternion.copy(turned).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), -side * pose.hand.sweep));
-      const wrist = spot(5), top = V(pose.shoulder.x, pose.shoulder.y, side * 165 * k), elbow = joint(top, wrist, UPPER_ARM * H, FOREARM * H, V(-0.3, -1, side * 0.7));
+      const wide = V(pose.shoulder.x + 60, pose.shoulder.y + 170, side * (165 * k + 0.33 * H)), wrist = spot(5).lerp(wide, free); // arms
+      hand.position.lerp(wide, free);
+      const top = V(pose.shoulder.x, pose.shoulder.y, side * 165 * k), elbow = joint(top, wrist, UPPER_ARM * H, FOREARM * H, V(-0.3, -1, side * 0.7));
       this.place(arm[0]!, top, elbow);
       this.place(arm[1]!, elbow, wrist);
+      const n = side > 0 ? 0 : 1;
+      [hip, top, knee, ankle, elbow, wrist].forEach((p, i) => { this.joints[[0, 2, 5, 7, 9, 11][i]! + n] = p; });
     }
+    this.joints[4] = this.head.position.clone();
+  }
+  /** Where the joints are, in the order of JOINTS in fall.ts. */
+  joints: THREE.Vector3[] = [];
+  /** Lays the limp body over thirteen points of that order. */
+  drape(p: THREE.Vector3[]) {
+    const [hipR, hipL, topR, topL, head] = p as [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3], k = this.H / TALL;
+    const right = topR.clone().sub(topL).normalize(), low = hipR.clone().add(hipL).multiplyScalar(0.5), high = topR.clone().add(topL).multiplyScalar(0.5);
+    const turned = (o: THREE.Object3D, up: THREE.Vector3) => { const y = up.clone().normalize(), x = y.clone().cross(right).normalize(); o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y))); return x; };
+    this.place(this.trunk, low, high, right);
+    this.head.position.copy(head);
+    turned(this.head, head.clone().sub(high));
+    this.limbs.forEach(({ leg, arm, foot, hand }, n) => {
+      const [hip, top, knee, ankle, elbow, wrist] = [0, 2, 5, 7, 9, 11].map((i) => p[i + n]!) as [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3], shin = knee.clone().sub(ankle).normalize();
+      this.place(leg[0]!, hip, knee, right);
+      this.place(leg[1]!, knee, ankle, right);
+      this.place(arm[0]!, top, elbow, right);
+      this.place(arm[1]!, elbow, wrist, right);
+      foot.position.copy(ankle).addScaledVector(turned(foot, shin), 85 * k).addScaledVector(shin, -85 * k);
+      hand.position.copy(wrist);
+      turned(hand, elbow.clone().sub(wrist));
+    });
+    this.was = -1; // back on the bike the trunk is laid anew
   }
   private was = 0;
   private risen(up: number): Pose {

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { curve } from './figure';
 import { ground, half, plants } from './forest';
-import { LANES, PARK, SOLID, lane, lap, surface } from './park';
+import { FLOOR, LANES, PARK, RAMPS, SOLID, TREES, lane, lap, length, relief, surface } from './park';
 import { GATES, bump, height, middle, narrow, start } from './physics';
 
 it('nothing grows on the course or where the camera moves', () => {
@@ -15,17 +15,22 @@ it('nothing grows on the course or where the camera moves', () => {
   }
   expect(plants()).toEqual(all); // the same forest every time
 });
-it('the park is an open, flat clearing: nothing grows on its ramps and lanes', () => {
+it('the park is an open clearing that follows its hill: nothing grows on its ramps and lanes', () => {
   const inside = plants().filter((p) => p.x > PARK.x0 && p.x < PARK.x1 && Math.abs(p.z) < PARK.side), way = LANES.flatMap((l) => Array.from({ length: Math.ceil(lap(l)) }, (_, i) => lane(l, i)));
   expect(inside.length).toBeGreaterThan(1000);
-  for (const p of inside) {
-    expect(['grass', 'fern']).toContain(p.kind);
-    expect(surface(p.x, p.z)).toBe(height(PARK.x0));
-    expect(Math.min(...way.map((w) => Math.hypot(w.x - p.x, w.z - p.z)))).toBeGreaterThan(1.2);
-    for (const t of SOLID) expect(Math.hypot(p.x - t.x, p.z - t.z)).toBeGreaterThan(t.r);
+  expect(inside.filter((p) => p.kind === 'pine').length).toBe(TREES.length);
+  for (const t of TREES) {
+    for (const r of RAMPS) expect(Math.abs(t.z - r.z) - r.width / 2 > 4 || Math.abs(t.x - r.x) > length(r) + 6).toBe(true);
+    for (const w of way) expect(Math.hypot(w.x - t.x, w.z - t.z)).toBeGreaterThan(3);
   }
-  for (let x = PARK.x0; x < PARK.x1; x += 7) for (let z = -PARK.side; z <= PARK.side; z += 7) expect(ground(x, z)).toBe(height(PARK.x0));
-});
+  for (const p of inside) if (p.kind !== 'pine') {
+    expect(['grass', 'fern']).toContain(p.kind);
+    expect(surface(p.x, p.z)).toBe(FLOOR + relief(p.x, p.z));
+    expect(Math.min(...way.map((w) => Math.hypot(w.x - p.x, w.z - p.z)))).toBeGreaterThan(1.2);
+    expect(Math.min(...SOLID.map((t) => Math.hypot(p.x - t.x, p.z - t.z) - t.r))).toBeGreaterThan(0);
+  }
+  for (let x = PARK.x0; x < PARK.x1; x += 7) for (let z = -PARK.side; z <= PARK.side; z += 7) expect(ground(x, z)).toBeCloseTo(FLOOR + relief(x, z));
+}, 30000);
 it('the ground meets the road without a step', () => {
   for (const x of [0, 200, 300]) for (const z of [-9, -4.6, 0, 4.6, 9]) expect(ground(x, z)).toBe(height(x));
 });

@@ -1,7 +1,7 @@
 // What stands in the bike park: earth and wooden ramps in exactly the shape the physics rides on, the gate, tents, flags and lamps. Metres; built once.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FLOOR, LANES, PARK, RAMPS, TENTS, bare, berm, length, profile, skirt, type Ramp } from './park';
+import { FLOOR, LANES, PARK, RAMPS, TENTS, bare, berm, length, profile, relief, skirt, type Ramp } from './park';
 import { smooth } from './physics';
 
 type World = { dirt: THREE.Material; open: (x: number, z: number) => number };
@@ -16,7 +16,8 @@ function sheet(nu: number, nv: number, at: (u: number, v: number) => Point, flip
   g.computeVertexNormals();
   return g;
 }
-const place = (r: Ramp, s: number, q: number): Point => [r.x + (r.back ? -s : s), FLOOR + profile(r, s, q), r.z + q];
+const base = (x: number, z: number) => FLOOR + relief(x, z);
+const place = (r: Ramp, s: number, q: number): Point => { const x = r.x + (r.back ? -s : s), z = r.z + q; return [x, base(x, z) + profile(r, s, q), z]; };
 
 export function camp(scene: THREE.Scene, world: World) {
   const add = (g: THREE.BufferGeometry, mat: THREE.Material, cast = true) => { const m = new THREE.Mesh(g, mat); m.castShadow = cast; m.receiveShadow = true; scene.add(m); return m; };
@@ -33,13 +34,13 @@ export function camp(scene: THREE.Scene, world: World) {
     }
     return g.setAttribute('color', new THREE.BufferAttribute(c, 4)).setAttribute('uv', new THREE.BufferAttribute(uv, 2)).setAttribute('trod', new THREE.BufferAttribute(trod, 1));
   };
-  const long = PARK.x1 - PARK.x0 + 4, wide = PARK.side * 2, floor = add(earthy(sheet(long * 1.5, wide * 1.5, (u, v) => [PARK.x0 - 3 + u * long, FLOOR, -PARK.side + v * wide]), (x, _, z) => bare(x, z) * smooth(x, PARK.x0 - 3, PARK.x0 + 2)), world.dirt, false);
+  const long = PARK.x1 - PARK.x0 + 4, wide = PARK.side * 2, floor = add(earthy(sheet(Math.round(long * 1.2), Math.round(wide * 1.5), (u, v) => { const x = PARK.x0 - 3 + u * long, z = -PARK.side + v * wide; return [x, base(x, z), z]; }), (x, _, z) => bare(x, z) * smooth(x, PARK.x0 - 3, PARK.x0 + 2)), world.dirt, false);
   floor.renderOrder = -1;
-  const rise = (_: number, y: number) => smooth(y - FLOOR, 0, 0.12); // the foot of a ramp melts into the ground
+  const rise = (x: number, y: number, z: number) => smooth(y - base(x, z), 0, 0.12); // the foot of a ramp melts into the ground
   const heaps = RAMPS.filter((r) => !r.wood).map((r) => { const w = r.width / 2 + skirt(r), s = length(r); return sheet(Math.ceil(s / 0.22), Math.ceil(w / 0.2), (u, v) => place(r, u * s, (v * 2 - 1) * w), r.back); });
   const banks = LANES.flatMap((l) => [l.x1, l.x0].map((x0, back) => sheet(60, 14, (u, v) => {
     const a = (u - 0.5) * Math.PI, d = l.r - 0.4 + v * 5.6, x = x0 + (back ? -1 : 1) * Math.cos(a) * d, z = Math.sin(a) * d;
-    return [x, FLOOR + berm(l, x, z), z];
+    return [x, base(x, z) + berm(l, x, z), z];
   }, !back)));
   add(earthy(mergeGeometries([...heaps, ...banks]), rise, 1.12), world.dirt);
 
@@ -66,16 +67,17 @@ export function camp(scene: THREE.Scene, world: World) {
   const pale = new THREE.Color(0.5, 0.47, 0.42), lip = new THREE.Color('#e8500a'), panel = new THREE.Color(0.24, 0.21, 0.18);
   const boards: THREE.BufferGeometry[] = [];
   for (const r of RAMPS) if (r.wood) {
-    const s = length(r), n = Math.ceil(s / 0.16), at = (i: number) => (i % (n + 1)) * (s / n), h = r.width / 2;
-    const edge = (x: number) => (Math.abs(x - r.up) < 0.13 || (r.both && Math.abs(x - r.up - r.flat) < 0.13) ? lip : pale);
+    const s = length(r) * 0.9999, n = Math.ceil(s / 0.16), at = (i: number) => (i % (n + 1)) * (s / n), h = r.width / 2;
+    const edge = (x: number) => (Math.abs(x - (r.down ? r.up : s)) < 0.17 || (r.both && Math.abs(x - r.up - r.flat) < 0.13) ? lip : pale);
     boards.push(paint(sheet(n, 1, (u, v) => place(r, u * s, (v * 2 - 1) * h * 0.999), r.back), (_, i) => edge(at(i)), (i) => [at(i) / 1.2, i > n ? r.width / 1.2 : 0]));
-    for (const side of [-1, 1]) boards.push(paint(sheet(n, 1, (u, v) => { const [x, y, z] = place(r, u * s, side * h * 0.999); return [x, v ? y : FLOOR - 0.05, z]; }, (side > 0) !== !r.back), () => panel, (i) => [at(i) / 2.4, i > n ? profile(r, at(i)) / 1.2 : 0]));
+    if (!r.down) boards.push(paint(sheet(1, 1, (u, v) => { const [x, y, z] = place(r, s, (u * 2 - 1) * h * 0.999); return [x, v ? y : base(x, z) - 0.05, z]; }), () => panel, (i) => [i % 2 ? r.width / 1.2 : 0, i > 1 ? r.high / 1.2 : 0])); // the face of a drop
+    for (const side of [-1, 1]) boards.push(paint(sheet(n, 1, (u, v) => { const [x, y, z] = place(r, u * s, side * h * 0.999); return [x, v ? y : base(x, z) - 0.05, z]; }, (side > 0) !== !r.back), () => panel, (i) => [at(i) / 2.4, i > n ? profile(r, at(i)) / 1.2 : 0]));
   }
   add(mergeGeometries(boards), new THREE.MeshStandardMaterial({ map: grain, vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }));
 
   // ---------- the camp: one mesh, colours in its corners ----------
   const things: THREE.BufferGeometry[] = [];
-  const thing = (g: THREE.BufferGeometry, hue: string, x = 0, y = 0, z = 0) => { const c = new THREE.Color(hue), flat = g.index ? g.toNonIndexed() : g; things.push(paint(flat.translate(x, FLOOR + y, z), () => c)); };
+  const thing = (g: THREE.BufferGeometry, hue: string, x = 0, y = 0, z = 0) => { const c = new THREE.Color(hue), flat = g.index ? g.toNonIndexed() : g; things.push(paint(flat.translate(x, base(x, z) + y, z), () => c)); };
   for (const { x, z, hue } of TENTS) {
     for (const dx of [-1.6, 1.6]) for (const dz of [-1.6, 1.6]) thing(new THREE.CylinderGeometry(0.035, 0.035, 2.3, 8), '#c9ccd0', x + dx, 1.15, z + dz);
     thing(new THREE.CylinderGeometry(0.06, 2.4, 1, 4, 1).rotateY(Math.PI / 4), hue, x, 2.75, z);
@@ -85,7 +87,7 @@ export function camp(scene: THREE.Scene, world: World) {
     thing(new THREE.BoxGeometry(0.5, 0.34, 0.36), '#2c3036', x - 0.4, 0.96, z);
     thing(new THREE.CylinderGeometry(0.13, 0.13, 0.26, 12), hue, x + 0.35, 0.92, z);
   }
-  const hues = ['#d8352f', '#f0ede4', '#2b5fd9', '#e0a020', '#148a8a'], flags: [number, number][] = [[454, -9], [454, 9], [500, -7.5], [500, 7.5], [490, -34], [508, -34], [500, 34], [540, 34], [560, -20], [560, 20]];
+  const hues = ['#d8352f', '#f0ede4', '#2b5fd9', '#e0a020', '#148a8a'], flags: [number, number][] = [[454, -9], [454, 9], [500, -7.5], [500, 7.5], [490, -34], [508, -34], [500, 34], [540, 34], [560, -20], [560, 20], [656, -9], [656, 9], [656, -31], [656, 31]];
   flags.forEach(([x, z], i) => {
     thing(new THREE.CylinderGeometry(0.025, 0.04, 4.2, 8), '#d6d8db', x, 2.1, z);
     const cloth = sheet(8, 6, (u, v) => [u * 0.75 * (1 - 0.25 * v * v), 1.4 + v * 2.7, 0.08 * Math.sin(u * 5 + v * 2) * u]);
@@ -110,7 +112,7 @@ export function camp(scene: THREE.Scene, world: World) {
 
   // strings of lamps between the flag poles; they are lit at dusk
   const bulbs: THREE.BufferGeometry[] = [], bulb = new THREE.IcosahedronGeometry(0.055, 1);
-  for (const [a, b] of [[4, 5], [6, 7], [0, 2], [1, 3]] as const) for (let i = 1; i < 18; i++) { const t = i / 18, [x, z] = flags[a]!, [x1, z1] = flags[b]!; bulbs.push(bulb.clone().translate(x + (x1 - x) * t, FLOOR + 4 - 3.2 * t * (1 - t), z + (z1 - z) * t)); }
+  for (const [a, b] of [[4, 5], [6, 7], [0, 2], [1, 3], [10, 12], [11, 13]] as const) for (let i = 1; i < 18; i++) { const t = i / 18, [x, z] = flags[a]!, [x1, z1] = flags[b]!; bulbs.push(bulb.clone().translate(x + (x1 - x) * t, base(x, z) + (base(x1, z1) - base(x, z)) * t + 4 - 3.2 * t * (1 - t), z + (z1 - z) * t)); }
   const glow = new THREE.MeshBasicMaterial();
   add(mergeGeometries(bulbs), glow, false).receiveShadow = false;
   return { lamps(dark: boolean) { glow.color.set('#ffd9a0').multiplyScalar(dark ? 5 : 1.1); } };
