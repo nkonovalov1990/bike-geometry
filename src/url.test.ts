@@ -99,4 +99,9 @@ describe('url', () => {
     expect(decode('#bar=riser&barWidth=800&barUp=3').cockpit?.dims).toEqual({ ...BAR_PRESETS.riser, width: 800, upsweep: 3 });
     expect(decode('#barDrop=90&barFlare=40').cockpit).toBeUndefined();
   });
+
+  it('compared model survives a round trip; an unknown one is dropped', () => {
+    expect(decode(encode({ base: { ...DEFAULTS }, locks: new Set(), vs: 0 })).vs).toBe(0);
+    for (const bad of ['', '#vs=', '#vs=99', '#vs=-1', '#vs=1.5', '#vs=x']) expect(decode(bad).vs).toBeUndefined();
+  });
 });

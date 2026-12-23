@@ -17,6 +17,7 @@ export const DEFAULTS: Base = {
   bbDrop: 70, forkOffset: 50, lowerStack: 4, seatTube: 520, topTubeDrop: 60, rimFront: 584, rimRear: 584, tireFront: 47, tireRear: 47,
 };
 
+/** Append only: shared links refer to the compared model by its index. */
 export const MODELS: readonly { name: string; base: Base }[] = [
   { name: 'Kona Dew Deluxe · L', base: DEFAULTS },
   // Published chart; 29 × 3″ tyres, lower stack 10 gives its 483 fork, top tube drop is read off the product photo.
@@ -29,6 +30,12 @@ export const MODELS: readonly { name: string; base: Base }[] = [
   { name: 'Woom Original 5', base: {
     stack: 527, reach: 339, headAngle: 69, seatAngle: 73, headTube: 147, chainstay: 414,
     bbDrop: 68, forkOffset: 35, lowerStack: 5, seatTube: 365, topTubeDrop: 17, rimFront: 507, rimRear: 507, tireFront: 47, tireRear: 47,
+  } },
+  // Cube's own chart (art. 547100 and 747100, rigid aluminium fork, 55-622 tyres). Seat angle gives its 580 effective top tube
+  // and fork offset its 1103 wheelbase; top tube drop is read off the side photo; Cube does not publish the fork length.
+  { name: 'Cube Hyde · 54', base: {
+    stack: 619, reach: 396, headAngle: 71, seatAngle: 73.5, headTube: 155, chainstay: 470,
+    bbDrop: 70, forkOffset: 50, lowerStack: 5, seatTube: 520, topTubeDrop: 30, rimFront: 622, rimRear: 622, tireFront: 55, tireRear: 55,
   } },
 ];
 /** Index of the model with exactly this geometry, or -1. */

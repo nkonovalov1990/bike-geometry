@@ -77,6 +77,18 @@ export function render(svg: SVGSVGElement, b: Base, warn: ReadonlySet<FieldKey> 
   for (const el of svg.querySelectorAll<SVGElement>('[data-key]')) el.classList.toggle('warn', warn.has(el.dataset.key as FieldKey));
 }
 
+/** Dashed outline of another bike under an already rendered drawing, both bikes sharing the bottom bracket. */
+export function ghost(svg: SVGSVGElement, b: Base): void {
+  const p = points(b);
+  const wheel = (c: Pt, r: number) => `<circle cx="${f(c.x)}" cy="${f(-c.y)}" r="${f(r)}"/>`;
+  const tubes: [Pt, Pt][] = [[p.rearAxle, p.bb], [p.rearAxle, p.topTubeJoint], [p.bb, p.seatTop], [p.topTubeJoint, p.htTop], [p.bb, p.htBottom], [p.htTop, p.crown], [p.crown, p.frontAxle]];
+  svg.insertAdjacentHTML('afterbegin', `<g class="ghost" aria-hidden="true">${wheel(p.rearAxle, p.rearRadius)}${wheel(p.frontAxle, p.frontRadius)}${tubes.map(([a, c]) => line(a, c, '')).join('')}</g>`);
+  const [x, y, w, h] = svg.getAttribute('viewBox')!.split(' ').map(Number) as [number, number, number, number]; // widen to fit both
+  const x0 = Math.min(x, p.rearAxle.x - p.rearRadius - PAD), x1 = Math.max(x + w, p.frontAxle.x + p.frontRadius + PAD);
+  const y0 = Math.min(y, -Math.max(p.htTop.y, p.seatTop.y, p.frontAxle.y + p.frontRadius) - PAD), y1 = Math.max(y + h, -p.groundY + PAD);
+  svg.setAttribute('viewBox', [x0, y0, x1 - x0, y1 - y0].map(f).join(' '));
+}
+
 export type Shape = { line: [Pt, Pt] } | { circle: [Pt, number] };
 /** What a field measures on the drawing: the segment (or circle) to light up while it is hovered or focused. */
 export function segments(b: Base, k: FieldKey): Shape[] {

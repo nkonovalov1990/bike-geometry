@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DERIVED_KEYS, BASE_KEYS, derived, points } from './geometry';
+import { DERIVED_KEYS, BASE_KEYS, MODELS, derived, points } from './geometry';
 import { ROAD } from './testing';
-import { segments } from './render';
+import { ghost, segments } from './render';
 
 const len = (s: ReturnType<typeof segments>[number]) => ('line' in s ? Math.hypot(s.line[1].x - s.line[0].x, s.line[1].y - s.line[0].y) : NaN);
 
@@ -30,5 +30,21 @@ describe('segments', () => {
   it('tyre circle is the outer radius', () => {
     const s = segments(ROAD, 'tireFront')[0]!;
     expect('circle' in s && s.circle[1]).toBeCloseTo(points(ROAD).frontRadius);
+  });
+});
+
+describe('ghost', () => {
+  it('widens the drawing until both bikes fit', () => {
+    let viewBox = '-100 -100 200 200';
+    const svg = { insertAdjacentHTML() {}, getAttribute: () => viewBox, setAttribute: (_: string, v: string) => { viewBox = v; } } as unknown as SVGSVGElement;
+    for (const { base } of MODELS) {
+      viewBox = '-100 -100 200 200';
+      ghost(svg, base);
+      const [x, y, w, h] = viewBox.split(' ').map(Number) as [number, number, number, number], p = points(base);
+      expect(x).toBeLessThan(p.rearAxle.x - p.rearRadius);
+      expect(x + w).toBeGreaterThan(p.frontAxle.x + p.frontRadius);
+      expect(y).toBeLessThan(-p.htTop.y);
+      expect(y + h).toBeGreaterThan(-p.groundY);
+    }
   });
 });

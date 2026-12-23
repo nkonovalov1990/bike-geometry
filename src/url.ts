@@ -1,9 +1,9 @@
-import { BASE_KEYS, DEFAULTS, RIM_SIZES, isFieldKey, isValid, type Base, type FieldKey } from './geometry';
+import { BASE_KEYS, DEFAULTS, MODELS, RIM_SIZES, isFieldKey, isValid, type Base, type FieldKey } from './geometry';
 import { riderFrom, type Rider } from './fit';
 import { BAR_LIMITS, BAR_PRESETS, BAR_STYLES, COCKPIT_LIMITS, DEFAULT_COCKPIT, type BarDims, type Cockpit } from './model3d';
 
 const DIM_KEYS: Record<keyof BarDims, string> = { width: 'barWidth', reach: 'barReach', drop: 'barDrop', flare: 'barFlare', rise: 'barRise', backsweep: 'barBack', upsweep: 'barUp' };
-export type State = { base: Base; locks: Set<FieldKey>; rider?: Rider; cockpit?: Cockpit; color?: string; view?: '3d' }; // color: frame, #rrggbb; the theme's own when absent
+export type State = { base: Base; locks: Set<FieldKey>; rider?: Rider; cockpit?: Cockpit; color?: string; view?: '3d'; vs?: number }; // vs: index of the compared model; // color: frame, #rrggbb; the theme's own when absent
 
 // Full precision on purpose: rounding would make locked derived fields drift after reload.
 export function encode(s: State): string {
@@ -22,6 +22,7 @@ export function encode(s: State): string {
   if (c && c.stemAngle !== DEFAULT_COCKPIT.stemAngle) p.set('stemAngle', String(c.stemAngle));
   if (s.color) p.set('color', s.color.slice(1));
   if (s.view) p.set('view', s.view);
+  if (s.vs !== undefined) p.set('vs', String(s.vs));
   return `#${p}`;
 }
 
@@ -66,5 +67,6 @@ export function decode(hash: string): State {
     ...((Object.keys(cockpit) as (keyof Cockpit)[]).some((k) => (k === 'dims' ? JSON.stringify(cockpit.dims) !== JSON.stringify(DEFAULT_COCKPIT.dims) : cockpit[k] !== DEFAULT_COCKPIT[k])) && { cockpit }),
     ...(/^[0-9a-f]{6}$/i.test(color) && { color: `#${color.toLowerCase()}` }),
     ...(p.get('view') === '3d' && { view: '3d' as const }),
+    ...(MODELS[num('vs')] && { vs: num('vs') }),
   };
 }

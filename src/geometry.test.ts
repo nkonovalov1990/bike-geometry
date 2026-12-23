@@ -132,4 +132,9 @@ describe('models', () => {
     expect(Math.abs(d.wheelbase - 961)).toBeLessThan(1);
     expect(Math.abs(d.standover - 610)).toBeLessThan(1);
   });
+  it('Cube Hyde 54 matches its published chart', () => {
+    const d = derived(MODELS.find((m) => m.name.startsWith('Cube Hyde'))!.base);
+    expect(Math.abs(d.effectiveTopTube - 580)).toBeLessThan(1);
+    expect(Math.abs(d.wheelbase - 1103)).toBeLessThan(1);
+  });
 });

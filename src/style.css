@@ -52,7 +52,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 .scene, .drawing { position: absolute; inset: 0; width: 100%; height: 100%; }
 .scene { touch-action: none; }
 .scene:not(:has(canvas)) { display: grid; place-items: center; color: var(--ink-2); }
-#random svg { display: none; }
+#random svg, #compare svg { display: none; }
+#compare[aria-pressed='true'] { background: var(--ink); color: var(--surface); }
 .stage:not(.v3) { background: var(--panel-2d); }
 .stage:not(.v3) .scene, .v3 .drawing { display: none; }
 
@@ -77,7 +78,9 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 .hl line, .hl circle { stroke: var(--accent); stroke-width: 14; stroke-opacity: 0.55; fill: none; }
 .hl circle { stroke-width: 10; }
 .hl .pt { fill: var(--accent); fill-opacity: 0.9; stroke: none; }
-.drawing.focus .tube, .drawing.focus .fork, .drawing.focus .dim { opacity: 0.35; }
+.ghost { fill: none; stroke: var(--ink); stroke-width: 4; stroke-dasharray: 14 10; }
+.ghost circle { stroke-width: 3; }
+.drawing.focus .tube, .drawing.focus .fork, .drawing.focus .dim, .drawing.focus .ghost { opacity: 0.35; }
 .tip { display: none; position: fixed; z-index: 10; width: min(320px, calc(100vw - 16px)); padding: 8px; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.2); pointer-events: none; }
 .tip.shown { display: block; }
 .tip p, .tip ul { margin: 4px 0 0; }
@@ -127,8 +130,11 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 .slide:disabled { opacity: 0.4; cursor: not-allowed; }
 .msg { padding: 2px 0 4px; color: var(--warn); font-size: 13px; line-height: 1.35; }
 .msg:empty { display: none; }
-select { height: 32px; padding: 0 8px; border: 0; border-radius: 7px; background: var(--well); font-weight: 500; }
+select { height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: var(--well); font-weight: 600; }
 .row select { width: 172px; }
+/* Wheels and base read as three blocks: rear rim + tire, front rim + tire, lengths. */
+.row[data-key='rimRear'], .row[data-key='rimFront'] { padding-bottom: 8px; }
+.row[data-key='rimFront'], .row[data-key='wheelbase'] { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
 .bars { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0 12px; }
 .bars button { height: 36px; border: 0; border-radius: 9px; background: var(--well); font-weight: 500; }
 .bars button:hover { background: var(--well-2); }
@@ -145,14 +151,30 @@ select { height: 32px; padding: 0 8px; border: 0; border-radius: 7px; background
 .context p + p { margin-top: 3px; }
 .context .bad { color: var(--warn); }
 
+/* ---------- comparison ---------- */
+.vs-head { padding: 4px 0 10px; }
+.vs-head p { display: flex; align-items: center; gap: 10px; font-weight: 500; line-height: 1.6; }
+.vs-head i { width: 24px; border-top: 3px solid var(--frame); }
+.vs-head i.dash { border-top: 2px dashed var(--ink); }
+.vs-head .seg { margin-top: 10px; }
+.vs-head .seg button { flex: 1; height: 26px; font-size: 13px; }
+.vs { width: 100%; border-collapse: collapse; font-size: 13px; }
+.vs th, .vs td { height: 26px; padding: 0 0 0 8px; text-align: right; white-space: nowrap; }
+.vs th { font-weight: 400; color: var(--ink-2); }
+.vs tr > :first-child { padding-left: 0; text-align: left; }
+.vs [scope='rowgroup'] { height: 38px; padding-top: 8px; color: var(--ink); font-weight: 600; }
+.vs tr[data-field]:hover > * { background: var(--well); }
+.vs .diff { color: var(--hot); font-weight: 500; }
+.vs .same { color: var(--ink-2); }
+
 /* ---------- ride character ---------- */
 .char-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 6px 0 14px; }
 .char-head p { color: var(--ink-2); font-size: 13px; }
 .char-head h2 { font-size: 20px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }
 .char-head .seg button { height: 26px; padding: 0 10px; font-size: 13px; }
 .m { padding: 7px 0 9px; }
-.m div:first-child { display: flex; justify-content: space-between; }
-.m span:last-child { color: var(--ink-2); }
+.m b { margin-left: 4px; color: var(--hot); font-weight: 500; }
+.ends { display: flex; justify-content: space-between; margin-top: 7px; color: var(--ink-2); font-size: 12px; line-height: 1.3; }
 .t { position: relative; height: 4px; margin-top: 10px; border-radius: 2px; background: var(--well-2); }
 .t i { position: absolute; top: -3px; width: 10px; height: 10px; margin-left: -5px; border: 2px solid var(--surface); border-radius: 50%; background: color-mix(in srgb, var(--ink) 32%, var(--surface)); }
 .t i.near { background: var(--ink-2); }
@@ -172,6 +194,10 @@ select { height: 32px; padding: 0 8px; border: 0; border-radius: 7px; background
 /* ---------- menus ---------- */
 .pop { position: fixed; inset: auto; margin: 0; padding: 6px; border: 0; border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: var(--lift); }
 .garage { width: 300px; }
+.garage > p { padding: 8px 10px 4px; color: var(--ink-2); font-size: 13px; }
+.garage .pick:disabled { opacity: 0.4; cursor: default; }
+.garage .pick[aria-pressed='true'] { background: var(--well); }
+.garage > .btn { width: 100%; }
 .garage div { display: flex; align-items: center; border-radius: 10px; }
 .garage div:hover { background: var(--well); }
 .garage .pick { flex: 1; display: flex; align-items: center; gap: 14px; padding: 8px 10px; border: 0; border-radius: 10px; background: none; text-align: left; font-weight: 600; }
@@ -200,9 +226,9 @@ select { height: 32px; padding: 0 8px; border: 0; border-radius: 7px; background
 }
 @media (max-width: 760px) { .dim text { font-size: 48px; stroke-width: 8px; } }
 @media (max-width: 480px) {
-  #random { width: 36px; padding: 0; }
-  #random svg { display: block; }
-  #random span { display: none; }
+  #random, #compare { width: 36px; padding: 0; }
+  #random svg, #compare svg { display: block; }
+  #random span, #compare span { display: none; }
   .top .seg button { padding: 0 12px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

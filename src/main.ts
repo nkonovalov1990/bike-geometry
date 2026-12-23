@@ -4,7 +4,7 @@ import { conflicts, isFitKey, scaledRange, type BikeType, type Rider } from './f
 import { HELP, helpHtml } from './help';
 import { BAR_LIMITS, BAR_PRESETS, BAR_STYLES, COCKPIT_LIMITS, DEFAULT_COCKPIT, buildModel, type BarDims, type BarStyle, type Cockpit } from './model3d';
 import { ARCHETYPES, metrics, nearest, scalePos, toeClearance, type MetricKey } from './character';
-import { highlight, render } from './render';
+import { ghost, highlight, render } from './render';
 import { randomBike } from './random';
 import { solve } from './solver';
 import { decode, encode } from './url';
@@ -16,7 +16,7 @@ const ru = (n: number, digits = 0) => n.toLocaleString('ru-RU', { maximumFractio
 
 // ---------- state ----------
 type Snap = { base: Base; cockpit: Cockpit; paint: string; name: string; ref: Base };
-const MODEL_PAINT = ['#2b5fd9', '#b8877c', '#d8352f'];
+const MODEL_PAINT = ['#2b5fd9', '#b8877c', '#d8352f', '#8fa398'];
 const NAMES = MODELS.map((m) => m.name.replace(' · ', ' '));
 const init = decode(location.hash);
 const known = modelIndex(init.base);
@@ -24,6 +24,8 @@ let cur: Snap = { base: init.base, cockpit: init.cockpit ?? DEFAULT_COCKPIT, pai
 const locks = init.locks;
 let rider: Rider | undefined = init.rider;
 let view: '2d' | '3d' = init.view ?? '2d';
+let vs = init.vs; // index of the model the current bike is compared with
+let geoView: 'table' | 'edit' = 'table'; // the frame tab while comparing
 let tab = 'geo';
 let group = 'pos';
 let active: FieldKey | null = null;
@@ -57,8 +59,8 @@ let artKey = '', modelKey = '';
 function drawStage() {
   if (view === '2d') {
     const issues = rider ? conflicts(cur.base, rider) : new Map<FieldKey, string>();
-    const key = JSON.stringify([cur.base, rider]);
-    if (key !== artKey) { artKey = key; hideTip(); render(art, cur.base, new Set(issues.keys())); }
+    const key = JSON.stringify([cur.base, rider, vs]);
+    if (key !== artKey) { artKey = key; hideTip(); render(art, cur.base, new Set(issues.keys())); if (vs !== undefined) ghost(art, MODELS[vs]!.base); }
     highlight(art, cur.base, active);
     return;
   }
@@ -103,7 +105,7 @@ function edit(edits: [FieldKey, number][], from: Base) {
 }
 let queued = 0, saveTimer = 0;
 const schedule = () => { queued ||= requestAnimationFrame(() => { queued = 0; update(); }); };
-const hashOf = () => encode({ base: cur.base, locks, rider, cockpit: cur.cockpit, color: cur.paint, ...(view === '3d' && { view }) });
+const hashOf = () => encode({ base: cur.base, locks, rider, cockpit: cur.cockpit, color: cur.paint, ...(view === '3d' && { view }), ...(vs !== undefined && { vs }) });
 const setActive = (key: FieldKey | null) => { if (key !== active) { active = key; schedule(); } };
 
 // ---------- inspector ----------
@@ -193,6 +195,10 @@ function buildPanel() {
   failed = null;
   panel.replaceChildren();
   context.hidden = tab === 'char';
+  if (tab === 'geo' && vs !== undefined) {
+    panel.append(html('vs-head', `<p><i></i>${cur.name}</p><p><i class="dash"></i>${NAMES[vs]}</p><div class="seg" role="group" aria-label="Вид раздела">${(['table', 'edit'] as const).map((v) => `<button type="button" data-geo="${v}" aria-pressed="${v === geoView}">${v === 'table' ? 'Сравнение' : 'Правка'}</button>`).join('')}</div>`));
+    if (geoView === 'table') { const box = html('', ''); panel.append(box); cells.push(() => drawTable(box, vs!)); return; }
+  }
   if (tab === 'geo') {
     for (const g of GROUPS) {
       const on = g.id === group;
@@ -235,6 +241,17 @@ function buildPanel() {
   } else cells.push(drawChar);
 }
 
+/** Both bikes side by side; the difference is the second one relative to the first, of the numbers as shown. */
+function drawTable(box: HTMLElement, i: number) {
+  const other = MODELS[i]!.base, brand = NAMES[i]!.split(' ')[0]!, own = cur.name.split(' ')[0]!;
+  const line = (k: FieldKey) => {
+    const d = ANGLE_KEYS.has(k) ? 1 : 0, [a, b] = [cur.base, other].map((x) => +field(x, k).toFixed(d)) as [number, number], diff = +(b - a).toFixed(d);
+    return `<tr data-field="${k}"><th scope="row">${NAME[k]}</th><td>${ru(a, d)}</td><td>${ru(b, d)}</td><td class="${diff ? 'diff' : 'same'}">${diff ? (diff > 0 ? '+' : '−') + ru(Math.abs(diff), d) : '='}</td></tr>`;
+  };
+  const text = `<table class="vs"><thead><tr><td></td><th scope="col">${own === brand ? 'Ваш' : own}</th><th scope="col">${brand}</th><th scope="col">Разница</th></tr></thead>${GROUPS.map((g) => `<tbody><tr><th colspan="4" scope="rowgroup">${g.label}</th></tr>${g.keys.map(line).join('')}</tbody>`).join('')}</table>`;
+  if (box.dataset.text !== text) { box.dataset.text = text; box.innerHTML = text; } // redrawing under the pointer would drop the hover
+}
+
 // ---------- ride character ----------
 const M_NAME: Record<MetricKey, string> = { trail: 'Руление', wheelbase: 'Ход', stackReach: 'Посадка', balance: 'Вес', chainstay: 'Зад', bbHeight: 'Каретка', seatAngle: 'Педали' };
 const PHRASE: Record<MetricKey, [string, string]> = {
@@ -257,7 +274,7 @@ function drawChar() {
     ? ms.map((m) => {
       const x = scalePos(m, m.value);
       const dots = ARCHETYPES.map((a) => { const q = scalePos(m, a.v[m.key]); return `<i class="${a === n1 ? 'near' : ''}" data-name="${a.name}" style="left:${f(q * 100)}%;--dx:${q < 0.12 ? 26 : q > 0.88 ? -26 : 0}px"></i>`; }).join('');
-      return `<div class="m" data-field="${m.field}" title="${m.why}"><div><span>${M_NAME[m.key]}</span><span>${WORD[m.key][x < 0.36 ? 0 : x > 0.64 ? 2 : 1]}</span></div><div class="t">${dots}<u style="left:${f(x * 100)}%"></u></div></div>`;
+      return `<div class="m" data-field="${m.field}" title="${m.why}"><p>${M_NAME[m.key]} <b>${WORD[m.key][x < 0.36 ? 0 : x > 0.64 ? 2 : 1]}</b></p><div class="t">${dots}<u style="left:${f(x * 100)}%"></u></div><div class="ends"><span>${WORD[m.key][0]}</span><span>${WORD[m.key][2]}</span></div></div>`;
     }).join('')
     : `<svg class="radar" viewBox="0 0 296 240" role="img" aria-label="Характер, лепестковая диаграмма">${[1 / 3, 2 / 3, 1].map((r) => poly(ms.map(() => r), 'web')).join('')}${poly(ms.map((m) => scalePos(m, n1!.v[m.key])), 'rn')}${poly(ms.map((m) => scalePos(m, m.value)), 'me')}${ms.map((m, i) => { const [x, y] = at(i, R + 12); return `<text x="${f(x)}" y="${f(y + 4)}" text-anchor="${x < 140 ? 'end' : x > 156 ? 'start' : 'middle'}">${M_NAME[m.key]}</text>`; }).join('')}</svg>`;
   const btn = (v: typeof charView, l: string) => `<button type="button" data-char="${v}" aria-pressed="${charView === v}">${l}</button>`;
@@ -267,9 +284,12 @@ function drawChar() {
 panel.addEventListener('click', (e) => {
   const v = (e.target as HTMLElement).dataset.char as typeof charView | undefined;
   if (v) { charView = v; drawChar(); $<HTMLElement>(`[data-char="${v}"]`).focus(); }
+  const g = (e.target as HTMLElement).dataset.geo as typeof geoView | undefined;
+  if (g) { geoView = g; buildPanel(); update(); $<HTMLElement>(`[data-geo="${g}"]`).focus(); }
 });
-panel.addEventListener('mouseover', (e) => { if (tab === 'char') setActive(((e.target as Element).closest<HTMLElement>('[data-field]')?.dataset.field ?? null) as FieldKey | null); });
-panel.addEventListener('mouseleave', () => { if (tab === 'char') setActive(null); });
+const byField = () => tab === 'char' || (tab === 'geo' && vs !== undefined && geoView === 'table'); // read-only rows marked with data-field
+panel.addEventListener('mouseover', (e) => { if (byField()) setActive(((e.target as Element).closest<HTMLElement>('[data-field]')?.dataset.field ?? null) as FieldKey | null); });
+panel.addEventListener('mouseleave', () => { if (byField()) setActive(null); });
 
 /** Fixed box at the bottom of the inspector: help for the current field, otherwise a one-line verdict. */
 function drawContext() {
@@ -289,6 +309,7 @@ function update() {
   document.documentElement.style.getPropertyValue('--frame') === cur.paint || document.documentElement.style.setProperty('--frame', cur.paint);
   $('#name').textContent = cur.name;
   $('#reset').hidden = same(cur.base, cur.ref);
+  $('#compare').setAttribute('aria-pressed', String(vs !== undefined));
   $<HTMLButtonElement>('#undo').disabled = !past.some(differs);
   stage.classList.toggle('v3', view === '3d');
   for (const b of document.querySelectorAll<HTMLElement>('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
@@ -303,6 +324,7 @@ function load(s: Partial<Snap> & { base: Base }) {
   remember([...locks]);
   cur = { ...cur, ...s, ref: s.base };
   locks.clear();
+  if (vs !== undefined && same(MODELS[vs]!.base, s.base)) vs = undefined; // nothing to compare
   buildPanel();
   update();
   scene?.reframe();
@@ -329,6 +351,7 @@ function openField(e: Event) {
   hideTip();
   $('#app').classList.remove('folded');
   $('#fold').setAttribute('aria-expanded', 'true');
+  geoView = 'edit';
   group = GROUPS.find((g) => g.keys.includes(key))!.id;
   setTab('geo');
   $<HTMLInputElement>(`#i-${key}`).select();
@@ -381,14 +404,33 @@ const mini = (b: Base, c: string) => { // same scale for every model
   return `<svg viewBox="0 0 92 56" aria-hidden="true">${w(p.rearAxle, p.rearRadius)}${w(p.frontAxle, p.frontRadius)}<path stroke="${c}" stroke-width="2.4" d="M${[p.rearAxle, p.topTubeJoint, p.htTop, p.htBottom, p.bb, p.rearAxle].map(q).join('L')}M${[p.bb, p.seatTop].map(q).join('L')}M${[p.htBottom, p.crown, p.frontAxle].map(q).join('L')}"/></svg>`;
 };
 const garage = $('#garage');
-garage.innerHTML = MODELS.map((m, i) => `<div><button type="button" class="pick" data-model="${i}">${mini(m.base, MODEL_PAINT[i]!)}<span>${NAMES[i]}<span>Stack ${m.base.stack}, reach ${m.base.reach}</span></span></button></div>`).join('');
+const picks = (attr: string) => MODELS.map((m, i) => `<div><button type="button" class="pick" ${attr}="${i}">${mini(m.base, MODEL_PAINT[i]!)}<span>${NAMES[i]}<span>Stack ${m.base.stack}, reach ${m.base.reach}</span></span></button></div>`).join('');
+garage.innerHTML = picks('data-model');
+const rivals = $('#rivals');
+rivals.innerHTML = `<p>Сравнить с</p>${picks('data-vs')}<button type="button" class="btn quiet" data-vs="">Убрать сравнение</button>`;
+rivals.addEventListener('beforetoggle', () => {
+  for (const b of rivals.querySelectorAll<HTMLButtonElement>('.pick')) {
+    const i = Number(b.dataset.vs);
+    b.setAttribute('aria-pressed', String(i === vs));
+    b.disabled = same(MODELS[i]!.base, cur.base); // the bike on screen
+  }
+  $<HTMLElement>('[data-vs=""]', rivals).hidden = vs === undefined;
+});
+rivals.addEventListener('click', (e) => {
+  const to = (e.target as Element).closest<HTMLElement>('button')?.dataset.vs;
+  if (to === undefined) return;
+  rivals.hidePopover();
+  vs = to ? Number(to) : undefined;
+  if (to) { view = '2d'; geoView = 'table'; $('#app').classList.remove('folded'); $('#fold').setAttribute('aria-expanded', 'true'); } // the outline is on the drawing
+  setTab(to ? 'geo' : tab);
+});
 garage.addEventListener('click', (e) => {
   const { model } = (e.target as Element).closest<HTMLElement>('button')?.dataset ?? {};
   if (model) load({ base: { ...MODELS[Number(model)]!.base }, cockpit: DEFAULT_COCKPIT, paint: MODEL_PAINT[Number(model)]!, name: NAMES[Number(model)]! });
   if (model) garage.hidePopover();
 });
-for (const [pop, by] of [[garage, $('#name')], [paints, $('#paint')]] as const) // menus open under their button
-  pop.addEventListener('beforetoggle', () => { const r = by.getBoundingClientRect(); pop.style.top = `${r.bottom + 8}px`; pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - (pop === garage ? 380 : 222)))}px`; });
+for (const [pop, by] of [[garage, $('#name')], [rivals, $('#compare')], [paints, $('#paint')]] as const) // menus open under their button
+  pop.addEventListener('beforetoggle', () => { const r = by.getBoundingClientRect(); pop.style.top = `${r.bottom + 8}px`; pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - (pop === paints ? 222 : 308)))}px`; });
 
 const tabs = $('#tabs');
 function setTab(id: string, focus = false) {

@@ -13,7 +13,8 @@
       <header class="top">
         <div class="side">
           <button type="button" id="name" class="btn name" popovertarget="garage"></button>
-          <button type="button" id="reset" class="btn quiet" hidden>Сбросить изменения</button>
+          <button type="button" id="compare" class="btn" popovertarget="rivals" aria-label="Сравнить рамы" title="Сравнить рамы"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4 3.5 7.5 7 11M3.5 7.5H15M13 9l3.5 3.5L13 16M16.5 12.5H5" /></svg><span>Сравнить</span></button>
+          <button type="button" id="reset" class="btn quiet" title="Вернуть исходную геометрию" hidden>Сбросить</button>
         </div>
         <div class="seg" role="group" aria-label="Вид"><button type="button" data-view="2d">2D</button><button type="button" data-view="3d">3D</button></div>
         <div class="side end">
@@ -35,6 +36,7 @@
       </aside>
       <div id="tip" class="tip" role="tooltip"></div>
       <div id="garage" class="pop garage" popover></div>
+      <div id="rivals" class="pop garage" popover></div>
       <div id="paints" class="pop paints" popover></div>
     </main>
     <script type="module" src="/src/main.ts"></script>
