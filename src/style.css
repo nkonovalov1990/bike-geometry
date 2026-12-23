@@ -207,6 +207,8 @@ select { height: 28px; padding: 0 8px; border: 0; border-radius: calc(7px * var(
 .ride-foot { display: flex; align-items: center; gap: 20px; padding: 8px 16px; border-top: 1px solid var(--line); }
 .ride-foot p { font-weight: 500; }
 .ride-foot div { flex: 1; height: 4px; border-radius: 2px; background: var(--well-2); overflow: hidden; }
+.in-park .ride-foot div { visibility: hidden; }
+.ride-foot .btn + .btn { margin-left: -12px; }
 .ride-foot div i { display: block; width: 0; height: 100%; background: var(--ink); }
 .ride-touch { display: none; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 0 16px 12px; }
 .ride-touch button { height: 60px; padding: 0; border: 0; border-radius: calc(14px * var(--round)); background: var(--well); font-weight: 500; touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -233,6 +235,9 @@ select { height: 28px; padding: 0 8px; border: 0; border-radius: calc(7px * var(
 .ride-notes { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
 .ride-notes h2 { color: var(--ink); }
 .ride-notes p { margin-top: 6px; }
+.ride-notes ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.ride-notes li { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.ride-notes li i { flex: none; width: 10px; height: 10px; border-radius: 50%; }
 
 /* ---------- menus ---------- */
 .pop { position: fixed; inset: auto; margin: 0; padding: 6px; border: 0; border-radius: calc(14px * var(--round)); background: var(--surface); color: var(--ink); box-shadow: var(--lift); }

@@ -1,0 +1,117 @@
+// What stands in the bike park: earth and wooden ramps in exactly the shape the physics rides on, the gate, tents, flags and lamps. Metres; built once.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { FLOOR, LANES, PARK, RAMPS, TENTS, bare, berm, length, profile, skirt, type Ramp } from './park';
+import { smooth } from './physics';
+
+type World = { dirt: THREE.Material; open: (x: number, z: number) => number };
+type Point = [x: number, y: number, z: number];
+
+/** A surface over a grid of nu × nv cells. */
+function sheet(nu: number, nv: number, at: (u: number, v: number) => Point, flip = false) {
+  const g = new THREE.BufferGeometry(), p = new Float32Array((nu + 1) * (nv + 1) * 3), index: number[] = [];
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) p.set(at(i / nu, j / nv), (j * (nu + 1) + i) * 3);
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1; index.push(...(flip ? [a, b, c, b, d, c] : [a, c, b, b, c, d])); }
+  g.setAttribute('position', new THREE.BufferAttribute(p, 3)).setIndex(index);
+  g.computeVertexNormals();
+  return g;
+}
+const place = (r: Ramp, s: number, q: number): Point => [r.x + (r.back ? -s : s), FLOOR + profile(r, s, q), r.z + q];
+
+export function camp(scene: THREE.Scene, world: World) {
+  const add = (g: THREE.BufferGeometry, mat: THREE.Material, cast = true) => { const m = new THREE.Mesh(g, mat); m.castShadow = cast; m.receiveShadow = true; scene.add(m); return m; };
+
+  // ---------- earth ----------
+  /** Colour, bareness and texture coordinates the gravel material of the road expects. */
+  const earthy = (g: THREE.BufferGeometry, cover: (x: number, y: number, z: number) => number, tone = 1) => {
+    const p = g.attributes.position!, c = new Float32Array(p.count * 4), uv = new Float32Array(p.count * 2), trod = new Float32Array(p.count);
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = tone * world.open(x, z) * (0.92 + 0.1 * Math.sin(x * 0.9 + z * 1.3) * Math.sin(z * 0.7));
+      c.set([1.5 * k, 1.38 * k, 1.24 * k, cover(x, y, z)], i * 4);
+      uv.set([x / 3, z / 3], i * 2);
+      trod[i] = 0.8 + 0.2 * Math.sin(x * 0.6) * Math.sin(z * 0.8);
+    }
+    return g.setAttribute('color', new THREE.BufferAttribute(c, 4)).setAttribute('uv', new THREE.BufferAttribute(uv, 2)).setAttribute('trod', new THREE.BufferAttribute(trod, 1));
+  };
+  const long = PARK.x1 - PARK.x0 + 4, wide = PARK.side * 2, floor = add(earthy(sheet(long * 1.5, wide * 1.5, (u, v) => [PARK.x0 - 3 + u * long, FLOOR, -PARK.side + v * wide]), (x, _, z) => bare(x, z) * smooth(x, PARK.x0 - 3, PARK.x0 + 2)), world.dirt, false);
+  floor.renderOrder = -1;
+  const rise = (_: number, y: number) => smooth(y - FLOOR, 0, 0.12); // the foot of a ramp melts into the ground
+  const heaps = RAMPS.filter((r) => !r.wood).map((r) => { const w = r.width / 2 + skirt(r), s = length(r); return sheet(Math.ceil(s / 0.22), Math.ceil(w / 0.2), (u, v) => place(r, u * s, (v * 2 - 1) * w), r.back); });
+  const banks = LANES.flatMap((l) => [l.x1, l.x0].map((x0, back) => sheet(60, 14, (u, v) => {
+    const a = (u - 0.5) * Math.PI, d = l.r - 0.4 + v * 5.6, x = x0 + (back ? -1 : 1) * Math.cos(a) * d, z = Math.sin(a) * d;
+    return [x, FLOOR + berm(l, x, z), z];
+  }, !back)));
+  add(earthy(mergeGeometries([...heaps, ...banks]), rise, 1.12), world.dirt);
+
+  // ---------- wood ----------
+  const planks = document.createElement('canvas'), pen = planks.getContext('2d')!;
+  planks.width = planks.height = 256;
+  for (let i = 0; i < 8; i++) {
+    pen.fillStyle = `hsl(${30 + (i % 3) * 3} 38% ${58 + ((i * 5) % 4) * 4}%)`;
+    pen.fillRect(i * 32, 0, 32, 256);
+    pen.fillStyle = 'rgba(70,40,15,.12)';
+    for (let k = 0; k < 6; k++) pen.fillRect(i * 32 + 3 + ((k * 11 + i * 7) % 26), 0, 1, 256);
+    pen.fillStyle = 'rgba(30,18,8,.75)';
+    pen.fillRect(i * 32, 0, 2, 256);
+  }
+  const grain = new THREE.CanvasTexture(planks);
+  grain.wrapS = grain.wrapT = THREE.RepeatWrapping;
+  grain.anisotropy = 8;
+  grain.colorSpace = THREE.SRGBColorSpace;
+  const paint = (g: THREE.BufferGeometry, tone: (s: number, i: number) => THREE.Color, uv?: (i: number) => [number, number]) => {
+    const n = g.attributes.position!.count, c = new Float32Array(n * 3), t = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) { tone(0, i).toArray(c, i * 3); if (uv) t.set(uv(i), i * 2); }
+    return g.setAttribute('color', new THREE.BufferAttribute(c, 3)).setAttribute('uv', new THREE.BufferAttribute(t, 2));
+  };
+  const pale = new THREE.Color(0.5, 0.47, 0.42), lip = new THREE.Color('#e8500a'), panel = new THREE.Color(0.24, 0.21, 0.18);
+  const boards: THREE.BufferGeometry[] = [];
+  for (const r of RAMPS) if (r.wood) {
+    const s = length(r), n = Math.ceil(s / 0.16), at = (i: number) => (i % (n + 1)) * (s / n), h = r.width / 2;
+    const edge = (x: number) => (Math.abs(x - r.up) < 0.13 || (r.both && Math.abs(x - r.up - r.flat) < 0.13) ? lip : pale);
+    boards.push(paint(sheet(n, 1, (u, v) => place(r, u * s, (v * 2 - 1) * h * 0.999), r.back), (_, i) => edge(at(i)), (i) => [at(i) / 1.2, i > n ? r.width / 1.2 : 0]));
+    for (const side of [-1, 1]) boards.push(paint(sheet(n, 1, (u, v) => { const [x, y, z] = place(r, u * s, side * h * 0.999); return [x, v ? y : FLOOR - 0.05, z]; }, (side > 0) !== !r.back), () => panel, (i) => [at(i) / 2.4, i > n ? profile(r, at(i)) / 1.2 : 0]));
+  }
+  add(mergeGeometries(boards), new THREE.MeshStandardMaterial({ map: grain, vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }));
+
+  // ---------- the camp: one mesh, colours in its corners ----------
+  const things: THREE.BufferGeometry[] = [];
+  const thing = (g: THREE.BufferGeometry, hue: string, x = 0, y = 0, z = 0) => { const c = new THREE.Color(hue), flat = g.index ? g.toNonIndexed() : g; things.push(paint(flat.translate(x, FLOOR + y, z), () => c)); };
+  for (const { x, z, hue } of TENTS) {
+    for (const dx of [-1.6, 1.6]) for (const dz of [-1.6, 1.6]) thing(new THREE.CylinderGeometry(0.035, 0.035, 2.3, 8), '#c9ccd0', x + dx, 1.15, z + dz);
+    thing(new THREE.CylinderGeometry(0.06, 2.4, 1, 4, 1).rotateY(Math.PI / 4), hue, x, 2.75, z);
+    for (const [w, d, dx, dz] of [[3.4, 0.03, 0, 1.69], [3.4, 0.03, 0, -1.69], [0.03, 3.4, 1.69, 0], [0.03, 3.4, -1.69, 0]] as const) thing(new THREE.BoxGeometry(w, 0.28, d), hue, x + dx, 2.14, z + dz);
+    thing(new THREE.BoxGeometry(1.7, 0.05, 0.7), '#8a6a45', x, 0.76, z);
+    for (const dx of [-0.75, 0.75]) thing(new THREE.BoxGeometry(0.05, 0.74, 0.6), '#5b5f66', x + dx, 0.37, z);
+    thing(new THREE.BoxGeometry(0.5, 0.34, 0.36), '#2c3036', x - 0.4, 0.96, z);
+    thing(new THREE.CylinderGeometry(0.13, 0.13, 0.26, 12), hue, x + 0.35, 0.92, z);
+  }
+  const hues = ['#d8352f', '#f0ede4', '#2b5fd9', '#e0a020', '#148a8a'], flags: [number, number][] = [[454, -9], [454, 9], [500, -7.5], [500, 7.5], [490, -34], [508, -34], [500, 34], [540, 34], [560, -20], [560, 20]];
+  flags.forEach(([x, z], i) => {
+    thing(new THREE.CylinderGeometry(0.025, 0.04, 4.2, 8), '#d6d8db', x, 2.1, z);
+    const cloth = sheet(8, 6, (u, v) => [u * 0.75 * (1 - 0.25 * v * v), 1.4 + v * 2.7, 0.08 * Math.sin(u * 5 + v * 2) * u]);
+    thing(cloth, hues[i % 5]!, x, 0, z);
+  });
+  // gate over the road
+  const gate = PARK.x0 + 3;
+  for (const z of [-4.6, 4.6]) { thing(new THREE.BoxGeometry(0.36, 4.4, 0.36), '#3a2c1f', gate, 2.2, z); thing(new THREE.BoxGeometry(0.7, 0.5, 0.7), '#57534c', gate, 0.25, z); }
+  thing(new THREE.BoxGeometry(0.3, 0.3, 10), '#3a2c1f', gate, 4.45, 0);
+  thing(new THREE.BoxGeometry(0.1, 1.05, 6.6), '#d8450f', gate, 3.7, 0);
+  add(mergeGeometries(things), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }));
+
+  const sign = document.createElement('canvas'), ink = sign.getContext('2d')!;
+  sign.width = 1024; sign.height = 160;
+  ink.fillStyle = '#d8450f'; ink.fillRect(0, 0, 1024, 160);
+  ink.fillStyle = '#fff'; ink.font = '800 122px system-ui, sans-serif'; ink.textAlign = 'center'; ink.textBaseline = 'middle'; ink.letterSpacing = '10px';
+  ink.fillText('БАЙК-ПАРК', 512, 86);
+  const print = new THREE.CanvasTexture(sign);
+  print.colorSpace = THREE.SRGBColorSpace;
+  print.anisotropy = 8;
+  for (const s of [-1, 1]) { const m = add(new THREE.PlaneGeometry(6.5, 1.015).rotateY((s * Math.PI) / 2), new THREE.MeshStandardMaterial({ map: print, roughness: 0.8 }), false); m.position.set(gate + s * 0.056, FLOOR + 3.7, 0); }
+
+  // strings of lamps between the flag poles; they are lit at dusk
+  const bulbs: THREE.BufferGeometry[] = [], bulb = new THREE.IcosahedronGeometry(0.055, 1);
+  for (const [a, b] of [[4, 5], [6, 7], [0, 2], [1, 3]] as const) for (let i = 1; i < 18; i++) { const t = i / 18, [x, z] = flags[a]!, [x1, z1] = flags[b]!; bulbs.push(bulb.clone().translate(x + (x1 - x) * t, FLOOR + 4 - 3.2 * t * (1 - t), z + (z1 - z) * t)); }
+  const glow = new THREE.MeshBasicMaterial();
+  add(mergeGeometries(bulbs), glow, false).receiveShadow = false;
+  return { lamps(dark: boolean) { glow.color.set('#ffd9a0').multiplyScalar(dark ? 5 : 1.1); } };
+}

@@ -1,7 +1,8 @@
 // The world of the ride: a gravel road through a conifer forest, narrowing to a footpath for the slalom. Metres; built once, only light and air follow the theme.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { GATES, TRUNK, height, middle, narrow } from './physics';
+import { PARK, SOLID, bare, surface } from './park';
+import { GATES, TRUNK, height, middle, narrow, smooth } from './physics';
 // photographs: Poly Haven, CC0
 import bark from './textures/bark.webp';
 import barkRelief from './textures/bark-relief.webp';
@@ -31,14 +32,16 @@ export async function photos(): Promise<Photos> {
 
 /** Towards the sun: from the right and a little ahead, so that shadows fall across the track. */
 export const SUN = new THREE.Vector3(0.3, 0.95, 0.72).normalize();
-const X0 = -60, X1 = 620, ROAD = 3.9, PATH = 0.62, CHUNK = 17, TAU = Math.PI * 2;
+const X0 = -60, X1 = 640, ROAD_END = PARK.x0 + 4, ROAD = 3.9, PATH = 0.62, CHUNK = 17, TAU = Math.PI * 2;
 /** The same forest every time. */
 const random = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
-/** Ground level: flat across the course, rolling up into the forest beyond it. */
+/** Metres from the clearing of the park. */
+const away = (x: number, z: number) => Math.hypot(Math.max(0, PARK.x0 - 3 - x, x - PARK.x1 - 3), Math.max(0, Math.abs(z) - PARK.side - 2));
+/** Ground level: flat across the course and in the park, rolling up into the forest beyond. */
 export function ground(x: number, z: number) {
   const out = Math.max(0, Math.abs(z) - 9), soft = out / (out + 6), side = z > 0 ? 1.7 : 0;
-  return height(x) + soft * (out * 0.1 + 1.1 * Math.sin(x * 0.045 + side) + 0.6 * Math.sin(x * 0.13 + z * 0.11 + side) + 0.8);
+  return height(x) + soft * smooth(away(x, z), 0, 14) * (out * 0.1 + 1.1 * Math.sin(x * 0.045 + side) + 0.6 * Math.sin(x * 0.13 + z * 0.11 + side) + 0.8);
 }
 
 type Kind = 'spruce' | 'pine' | 'grass' | 'rock' | 'fern';
@@ -62,7 +65,7 @@ export function plants(): Plant[] {
     if (off > half(x) + 0.35) put(r() < 0.03 ? 'rock' : 'grass', x, z, 0.3 + r() * 0.5);
   }
   for (let x = X0; x < X1; x += 3.1) for (const side of [-1, 1]) {
-    const edge = side > 0 ? 13 : 10.5;
+    const edge = x > PARK.x0 - 4 && x < PARK.x1 + 4 ? PARK.side + 3 : side > 0 ? 13 : 10.5;
     for (let row = 0, z = edge; row < 6; row++, z += 3.6 + row * 1.5) {
       if (r() < 0.12 || (row < 3 && glade(x, side * z))) continue; // a gap
       const size = 0.75 + r() * 0.6 + row * 0.05;
@@ -78,7 +81,17 @@ export function plants(): Plant[] {
     const px = x + u() * 1.6, z = side * (narrow(px) > 0.5 ? 1.2 + u() * 13 : 4.5 + u() ** 1.5 * 15), off = Math.abs(z - middle(px)), size = 0.6 + u() * 0.7, turn = u() * TAU, tone = u();
     if (off > half(px) + 0.7) all.push({ kind: i < 2 && Math.sin(px * 0.31 + side) + Math.sin(z * 0.6) > -0.2 ? 'fern' : 'grass', x: px, z, size: size * (narrow(px) > 0.5 ? 0.7 : 1), turn, tone });
   }
-  return all;
+  // the park: a clearing closed in by trees, grass where nobody rides
+  const open = all.filter((p) => away(p.x, p.z) > 0), w = random(97), more = (kind: Kind, x: number, z: number, size: number) => open.push({ kind, x, z, size, turn: w() * TAU, tone: w() });
+  for (let z = -PARK.side - 3; z < PARK.side + 3; z += 3.3) {
+    for (let row = 0; row < 9; row++) more(w() < 0.3 ? 'pine' : 'spruce', PARK.x1 + 4 + row * 3.4 + w() * 2, z + w() * 2.4, 0.75 + w() * 0.6);
+    if (Math.abs(z) > 15) for (let row = 0; row < 2; row++) more(w() < 0.3 ? 'pine' : 'spruce', PARK.x0 - 4 - row * 3.4 - w() * 2, z + w() * 2, 0.75 + w() * 0.6);
+  }
+  for (let i = 0; i < 9000; i++) {
+    const x = PARK.x0 - 3 + w() * (PARK.x1 - PARK.x0 + 6), z = (w() * 2 - 1) * (PARK.side + 2), level = height(PARK.x0);
+    if (bare(x, z) < 0.2 + w() * 0.3 && surface(x, z) === level && !SOLID.some((t) => Math.hypot(x - t.x, z - t.z) < t.r + 0.3)) more(Math.abs(z) > PARK.side - 4 && w() < 0.4 ? 'fern' : 'grass', x, z, 0.45 + w() * 0.6);
+  }
+  return open;
 }
 
 function canvas(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) {
@@ -197,7 +210,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   const swap = (s: { vertexShader: string }, how: Swap) => {
     const size = how === 'low' ? `transformed *= smoothstep(${LOW}.0, ${LOW - 30}.0, away);`
       : `float grown = smoothstep(root.y * 0.7, root.y * 0.7 + 0.3, (${NEAR}.0 - away) / 11.0); transformed = mix(vec3(0.0, root.x, 0.0), transformed, ${how === 'near' ? 'grown' : '1.0 - grown'});`;
-    s.vertexShader = s.vertexShader.replace('void main() {', `${how === 'low' ? '' : 'attribute vec2 root;\n'}void main() { float away = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).x - cameraPosition.x;`)
+    s.vertexShader = s.vertexShader.replace('void main() {', `${how === 'low' ? '' : 'attribute vec2 root;\n'}void main() { float away = length((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz - cameraPosition.xz);`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n ${size}`);
   };
   /** Strip from z0 to z1 along the course, `up` metres above it; one texture tile is `tile` metres. */
@@ -216,14 +229,14 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   }
 
   // ground: moss and needles, barer beside the road
-  const zs = [0.8, 2, 3.2, 4.4, 5.2, 6.2, 7.2, 8.5, 10, 12, 15, 19, 25, 33, 45, 65, 95, 150], lanes = [...zs.map((z) => -z).reverse(), ...zs];
+  const zs = [0.8, 2, 3.2, 4.4, 5.2, 6.2, 7.2, 8.5, 10, 12, 15, 19, 25, 33, 45, 49, 54, 65, 95, 150], lanes = [...zs.map((z) => -z).reverse(), ...zs];
   const nx = X1 - X0, land = new THREE.PlaneGeometry(1, 1, nx, lanes.length - 1), pos = land.attributes.position!, uv = land.attributes.uv!, tint = new Float32Array(pos.count * 3);
-  const pebbly = new THREE.Color(1.1, 1.55, 2.4), moss = new THREE.Color(0.4, 0.85, 0.6), brown = new THREE.Color(0.8, 0.85, 0.95), mix = new THREE.Color(); // they tint the photograph of the forest floor
+  const pebbly = new THREE.Color(1.1, 1.55, 2.4), moss = new THREE.Color(0.4, 0.85, 0.6), brown = new THREE.Color(0.8, 0.85, 0.95), turf = new THREE.Color(0.42, 0.95, 0.5), mix = new THREE.Color(); // they tint the photograph of the forest floor
   for (let j = 0; j < lanes.length; j++) for (let i = 0; i <= nx; i++) {
     const k = j * (nx + 1) + i, x = X0 + i, z = lanes[j]!, a = Math.abs(z), patch = 0.5 + 0.5 * Math.sin(x * 0.21 + z * 0.5) * Math.sin(x * 0.083 - z * 0.27);
     pos.setXYZ(k, x, ground(x, z) - 0.03, z);
     uv.setXY(k, x / 2.6, z / 2.6);
-    mix.copy(moss).lerp(brown, patch * 0.8).lerp(pebbly, 0.6 * THREE.MathUtils.smoothstep(-a, -6.2 - patch, -4.4) * (1 - narrow(x))).multiplyScalar(open(x, z)).toArray(tint, k * 3);
+    mix.copy(moss).lerp(brown, patch * 0.8).lerp(pebbly, 0.6 * THREE.MathUtils.smoothstep(-a, -6.2 - patch, -4.4) * (1 - narrow(x))).lerp(turf, 1 - smooth(away(x, z), 0, 6)).multiplyScalar(open(x, z)).toArray(tint, k * 3);
   }
   land.setAttribute('color', new THREE.BufferAttribute(tint, 3));
   land.computeVertexNormals();
@@ -232,7 +245,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   scene.add(floor);
 
   // the track: loose stones on the road, trodden earth on the path; its edges fade into the grass
-  const across = 24, nt = (X1 - X0) * 2, track = new THREE.PlaneGeometry(1, 1, nt, across), tp = track.attributes.position!, tu = track.attributes.uv!, tone = new Float32Array(tp.count * 4), trod = new Float32Array(tp.count);
+  const across = 24, nt = (ROAD_END - X0) * 2, track = new THREE.PlaneGeometry(1, 1, nt, across), tp = track.attributes.position!, tu = track.attributes.uv!, tone = new Float32Array(tp.count * 4), trod = new Float32Array(tp.count);
   const stones = new THREE.Color(0.56, 0.48, 0.4), worn = new THREE.Color(0.95, 0.83, 0.7), weeds = new THREE.Color(0.25, 0.32, 0.14), soil = new THREE.Color(1.5, 1.45, 1.4);
   for (let j = 0; j <= across; j++) for (let i = 0; i <= nt; i++) {
     const k = j * (nt + 1) + i, x = X0 + i / 2, s = (j / across) * 2 - 1, a = Math.abs(s), path = narrow(x), z = middle(x) + s * (half(x) + 0.35) + 0.12 * Math.sin(x * 1.7 + s * 3) * a;
@@ -241,20 +254,20 @@ export function forest(scene: THREE.Scene, photo: Photos) {
     const rut = Math.exp(-(((a - 0.42) / 0.13) ** 2)), ridge = Math.exp(-((s / 0.13) ** 2)) * (0.5 + 0.5 * Math.sin(x * 0.37) * Math.sin(x * 0.11));
     mix.copy(stones).lerp(worn, rut).lerp(weeds, ridge * 0.7).lerp(soil, path).multiplyScalar(open(x, z)).toArray(tone, k * 4);
     trod[k] = Math.max(path, 0.3 + 0.3 * rut + 0.12 * Math.sin(x * 0.9 + s * 4) * Math.sin(x * 0.23)); // earth shows through the gravel, most in the ruts
-    tone[k * 4 + 3] = 1 - THREE.MathUtils.smoothstep(a, path > 0.5 ? 0.55 : 0.82, 1);
+    tone[k * 4 + 3] = (1 - THREE.MathUtils.smoothstep(a, path > 0.5 ? 0.55 : 0.82, 1)) * (1 - smooth(x, ROAD_END - 6, ROAD_END));
   }
   track.setAttribute('color', new THREE.BufferAttribute(tone, 4));
   track.setAttribute('trod', new THREE.BufferAttribute(trod, 1));
   track.computeVertexNormals();
-  const surface = flat({ vertexColors: true, transparent: true, map: photo.gravel, normalMap: photo.gravelRelief, normalScale: new THREE.Vector2(1.6, 1.6) });
-  surface.onBeforeCompile = (s) => { // gravel turns into trodden earth
+  const gravelly = flat({ vertexColors: true, transparent: true, map: photo.gravel, normalMap: photo.gravelRelief, normalScale: new THREE.Vector2(1.6, 1.6) });
+  gravelly.onBeforeCompile = (s) => { // gravel turns into trodden earth
     Object.assign(s.uniforms, { earth: { value: photo.earth }, earthRelief: { value: photo.earthRelief } });
     s.vertexShader = s.vertexShader.replace('void main() {', 'attribute float trod; varying float vTrod;\nvoid main() { vTrod = trod;');
     s.fragmentShader = s.fragmentShader.replace('void main() {', 'uniform sampler2D earth, earthRelief; varying float vTrod;\nvoid main() {')
       .replace('#include <map_fragment>', 'diffuseColor *= mix(texture2D(map, vMapUv), texture2D(earth, vMapUv), vTrod);')
       .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replaceAll('texture2D( normalMap, vNormalMapUv )', 'mix(texture2D(normalMap, vNormalMapUv), texture2D(earthRelief, vNormalMapUv), vTrod)'));
   };
-  const way = new THREE.Mesh(track, surface);
+  const way = new THREE.Mesh(track, gravelly);
   way.receiveShadow = true;
   way.renderOrder = -1;
   scene.add(way);
@@ -272,7 +285,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
     }
   }) });
   far.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'diffuseColor.a *= smoothstep(34.0, 46.0, vFogDepth);\n#include <opaque_fragment>'); };
-  strip(-7.5, 7.5, 0.012, far, [90, 15]);
+  strip(-7.5, 7.5, 0.012, far, [90, 15], X0, PARK.x0 - 8);
 
   // plants, in stretches of road so that those behind the camera are skipped
   const leaf = (map: THREE.Texture, how?: Swap) => {
@@ -300,10 +313,11 @@ export function forest(scene: THREE.Scene, photo: Photos) {
     { kind: 'fern', how: 'low', parts: [[fronds(), lace]], ...tones([1.1, 1.5, 1.5], [2, 2, 1.5]) },
     { kind: 'rock', parts: [[rock(), stone]], ...tones([0.16, 0.165, 0.15], [0.27, 0.25, 0.21]) },
   ];
+  const hidden = (p: Plant) => (p.x > PARK.x0 - 14 ? away(p.x, p.z) > 7 : Math.abs(p.z) > DEEP), seen = all.filter((p) => Math.abs(p.z) < 36 /* deeper trees are hidden behind these */ || (p.x > PARK.x0 - 14 && away(p.x, p.z) < 26));
   const at = new THREE.Object3D(), color = new THREE.Color(), white = new THREE.Color('#ffffff');
-  const swaps: { m: THREE.Object3D; x: number; to: number }[] = []; // how far ahead of the camera each one is needed
+  const swaps: { m: THREE.Object3D; x: number; to: number }[] = []; // how far from the camera each one is needed
   for (let x = X0; x < X1; x += CHUNK) for (const { kind, how, deep, parts, from, to } of looks) {
-    const here = all.filter((p) => p.kind === kind && Math.abs(p.z) < 36 /* deeper trees are hidden behind these */ && p.x >= x && p.x < x + CHUNK && (deep === undefined || Math.abs(p.z) > DEEP === deep));
+    const here = seen.filter((p) => p.kind === kind && p.x >= x && p.x < x + CHUNK && (deep === undefined || hidden(p) === deep));
     if (!here.length) continue;
     for (const [geo, mat] of parts) {
       const m = new THREE.InstancedMesh(geo, mat, here.length);
@@ -339,7 +353,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   around.add(ball);
 
   return {
-    strip, clear, around,
+    strip, clear, around, dirt: gravelly, open,
     /** Clear day in the light theme, dusk in the dark one. */
     air(dark: boolean) {
       const haze = new THREE.Color(dark ? '#26343f' : '#cfdcdf'), top = new THREE.Color(dark ? '#0b1420' : '#6fa3cf');
@@ -358,7 +372,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
     },
     follow(camera: THREE.Camera, x: number, y: number, z: number) {
       dome.position.copy(camera.position);
-      for (const s of swaps) s.m.visible = s.x - camera.position.x < s.to;
+      for (const s of swaps) s.m.visible = Math.max(s.x - camera.position.x, camera.position.x - s.x - CHUNK) < s.to;
       camera.updateMatrixWorld();
       rider.value.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
     },

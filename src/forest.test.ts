@@ -1,18 +1,30 @@
 import { expect, it } from 'vitest';
 import { curve } from './figure';
 import { ground, half, plants } from './forest';
+import { LANES, PARK, SOLID, lane, lap, surface } from './park';
 import { GATES, bump, height, middle, narrow, start } from './physics';
 
 it('nothing grows on the course or where the camera moves', () => {
   const all = plants();
   expect(all.length).toBeGreaterThan(2000);
-  for (const p of all) {
+  for (const p of all) if (p.x < PARK.x0 - 4) {
     const off = Math.abs(p.z - middle(p.x)), tree = (p.kind === 'spruce' || p.kind === 'pine') && p.size > 0.4, where = `${p.kind} at ${p.x}, ${p.z}`;
     expect(off, where).toBeGreaterThan(half(p.x));
     if (tree && p.x > 30 && p.x < 155) expect(off, where).toBeGreaterThan(p.kind === 'pine' ? 1.5 : 4.9); // the camera follows the path under the pines
     else if (tree) expect(p.z < -10 || p.z > 12.9, where).toBe(true);
   }
   expect(plants()).toEqual(all); // the same forest every time
+});
+it('the park is an open, flat clearing: nothing grows on its ramps and lanes', () => {
+  const inside = plants().filter((p) => p.x > PARK.x0 && p.x < PARK.x1 && Math.abs(p.z) < PARK.side), way = LANES.flatMap((l) => Array.from({ length: Math.ceil(lap(l)) }, (_, i) => lane(l, i)));
+  expect(inside.length).toBeGreaterThan(1000);
+  for (const p of inside) {
+    expect(['grass', 'fern']).toContain(p.kind);
+    expect(surface(p.x, p.z)).toBe(height(PARK.x0));
+    expect(Math.min(...way.map((w) => Math.hypot(w.x - p.x, w.z - p.z)))).toBeGreaterThan(1.2);
+    for (const t of SOLID) expect(Math.hypot(p.x - t.x, p.z - t.z)).toBeGreaterThan(t.r);
+  }
+  for (let x = PARK.x0; x < PARK.x1; x += 7) for (let z = -PARK.side; z <= PARK.side; z += 7) expect(ground(x, z)).toBe(height(PARK.x0));
 });
 it('the ground meets the road without a step', () => {
   for (const x of [0, 200, 300]) for (const z of [-9, -4.6, 0, 4.6, 9]) expect(ground(x, z)).toBe(height(x));

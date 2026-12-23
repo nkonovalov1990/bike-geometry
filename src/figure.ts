@@ -36,6 +36,7 @@ export class Figure {
   private geos: THREE.BufferGeometry[] = [];
   private limbs: Limbs[];
   private head: THREE.Bone;
+  private trunk: THREE.Bone;
   private H: number;
   private skeleton: THREE.Skeleton;
   constructor(form: Sculpture, private pose: Pose, height: number, private pivot: { x: number; y: number }, private axis: THREE.Vector3, private pedalZ: number, private m: Mats) {
@@ -61,10 +62,9 @@ export class Figure {
       this.group.add(o);
     }
     for (const o of bones) o.scale.setScalar(k);
-    const dir = V(shoulder.x - hip.x, shoulder.y - hip.y, 0).normalize();
-    this.place(trunk, V(hip.x, hip.y, 0), V(shoulder.x, shoulder.y, 0));
+    this.trunk = trunk;
     this.head = head;
-    head.position.copy(V(shoulder.x, shoulder.y, 0).addScaledVector(dir, 88 * k).add(V(58 * k, 112 * k, 0)));
+    this.torso(hip, shoulder);
     for (const [mat, g] of Object.entries(form.head)) {
       const o = new THREE.Mesh(g, this.m[mat as keyof Mats]);
       o.castShadow = o.receiveShadow = true;
@@ -127,8 +127,16 @@ export class Figure {
     o.position.copy(a);
     o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y)));
   }
-  move(crank: number, steer: number, lean: number) {
-    const { H, pose } = this, k = H / TALL, pivot = V(this.pivot.x, this.pivot.y, 0), turned = new THREE.Quaternion().setFromAxisAngle(this.axis, -steer);
+  private torso(hip: { x: number; y: number }, shoulder: { x: number; y: number }) {
+    const a = V(hip.x, hip.y, 0), b = V(shoulder.x, shoulder.y, 0), k = this.H / TALL;
+    this.place(this.trunk, a, b);
+    this.head.position.copy(b).addScaledVector(b.clone().sub(a).normalize(), 88 * k).add(V(58 * k, 112 * k, 0));
+  }
+  /** `up`: 0 in the saddle, 1 standing on level pedals, hips back and elbows bent. */
+  move(crank: number, steer: number, lean: number, up = 0) {
+    const { H } = this, k = H / TALL, pose = up > 0.001 ? this.risen(up) : this.pose;
+    if (up !== this.was) { this.torso(pose.hip, pose.shoulder); this.was = up; }
+    const pivot = V(this.pivot.x, this.pivot.y, 0), turned = new THREE.Quaternion().setFromAxisAngle(this.axis, -steer);
     this.head.rotation.set(-lean * 0.6, -lean * 0.5, 0, 'YXZ'); // eyes level and into the turn
     for (const { side, leg, arm, foot, hand } of this.limbs) {
       const a = -Math.PI / 6 - crank + (side > 0 ? 0 : Math.PI), pedal = V(172.5 * Math.cos(a), 172.5 * Math.sin(a), side * this.pedalZ);
@@ -143,6 +151,12 @@ export class Figure {
       this.place(arm[0]!, top, elbow);
       this.place(arm[1]!, elbow, wrist);
     }
+  }
+  private was = 0;
+  private risen(up: number): Pose {
+    const { hip, shoulder, hand } = this.pose, at = { x: hip.x - 90 * up, y: hip.y + 95 * up }, torso = Math.hypot(shoulder.x - hip.x, shoulder.y - hip.y), arm = Math.hypot(hand.x - shoulder.x, hand.y - shoulder.y) * (1 - 0.1 * up);
+    const dx = hand.x - at.x, dy = hand.y - at.y, reach = Math.min(Math.hypot(dx, dy), torso + arm - 1), a = Math.atan2(dy, dx) + Math.acos(Math.min(1, Math.max(-1, (torso ** 2 + reach ** 2 - arm ** 2) / (2 * torso * reach))));
+    return { hip: at, shoulder: { x: at.x + torso * Math.cos(a), y: at.y + torso * Math.sin(a) }, hand };
   }
   dispose() { for (const g of this.geos) g.dispose(); this.skeleton.dispose(); }
 }

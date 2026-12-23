@@ -24,7 +24,7 @@ export function makeMats() {
     dark: new THREE.MeshPhysicalMaterial({ color: 0x26292f, metalness: 0.05, roughness: 0.55, clearcoat: 0.25, clearcoatRoughness: 0.4 }),
     rubber: std({ color: 0x1e2024, metalness: 0, roughness: 0.88 }),
     rim: std({ color: 0x2b2e34, metalness: 0.7, roughness: 0.35 }),
-    spoke: std({ color: 0x9aa0a8, metalness: 0.85, roughness: 0.35 }),
+    spoke: std({ name: 'spoke', color: 0x9aa0a8, metalness: 0.85, roughness: 0.35 }),
     steel: std({ color: 0x70747b, metalness: 0.5, roughness: 0.45 }),
     floor: new THREE.ShadowMaterial({ opacity: 0.2 }),
   };
