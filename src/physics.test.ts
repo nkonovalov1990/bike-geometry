@@ -4,7 +4,7 @@ import { MODELS } from './catalog';
 import { joint } from './figure';
 import { plants } from './forest';
 import { DEFAULTS } from './geometry';
-import { GATES, LINE, TOP, braking, bump, MAX_LEAN, climbLimit, flipTime, press, smooth, spec, start, step, turnRadius, type Keys, type State } from './physics';
+import { GATES, LINE, TOP, braking, bump, MAX_LEAN, climbLimit, flipTime, guide, middle, press, smooth, spec, start, step, turnRadius, type Keys, type State } from './physics';
 
 const rider = { height: 178 }, bike = (n: string) => MODELS.find((m) => m.name === n)!.base;
 const kona = MODELS[0]!.base;
@@ -57,16 +57,30 @@ it('a rider can clear the slalom, and the climb lifts the short bike only', () =
   expect(k.lifted).toBeGreaterThan(0.5);
   expect(d.lifted).toBe(0);
 });
-it('arrow keys are enough for the slalom, with the reaction time of a person', () => {
-  const s = spec(kona, 1.8, rider), o = start(), late: number[] = []; let gates = 0, asked = 0;
-  for (let t = 0; o.x < 160 && t < 60; t += 1 / 120) {
-    const x = o.x, wish = pilot(o).steer, short = wish - asked;
-    late.push(Math.abs(wish) < 0.15 || short * wish < 0 ? 0 : Math.sign(wish));
-    asked = press(asked, late.at(-25) ?? 0, 1 / 120); // 0.2 s
-    step(o, s, { steer: asked, gas: 1, brake: 0 }, 1 / 120);
-    if (GATES.some((g) => x < g.x && o.x >= g.x && Math.abs(o.z - g.z) < g.half)) gates++;
+it('arrow keys are enough for the slalom: with quick, usual and slow reactions, on a short and a long bike', () => {
+  const trunks = plants().filter((p) => (p.kind === 'pine' || p.kind === 'spruce') && Math.abs(p.z) < 6.2);
+  for (const b of [kona, bike('Surly Big Dummy L')]) for (const [reaction, tolerance] of [[0.2, 0.3], [0.3, 0.5], [0.42, 0.6], [0, 99]] as const) { // the last one touches nothing
+    const s = spec(b, 1.8, rider), o = start(), seen: number[] = []; let gates = 0, asked = 0, hits = 0;
+    for (let t = 0; o.x < 160 && t < 60; t += 1 / 120) {
+      const x = o.x, off = middle(o.x + o.v * 0.3) - o.z - o.v * 0.6 * Math.sin(o.yaw - Math.atan(middle(o.x + o.v * 0.3 + 0.5) - middle(o.x + o.v * 0.3 - 0.5)));
+      seen.push(off > tolerance ? 1 : off < -tolerance ? -1 : 0);
+      asked = press(asked, seen[seen.length - 1 - Math.round(reaction * 120)] ?? 0, 1 / 120);
+      step(o, s, { steer: guide(o, asked), gas: 1, brake: 0 }, 1 / 120);
+      const v = o.v; bump(o, trunks); if (o.v < v) hits++;
+      if (GATES.some((g) => x < g.x && o.x >= g.x && Math.abs(o.z - g.z) < g.half)) gates++;
+    }
+    expect(gates, `reaction ${reaction}`).toBeGreaterThanOrEqual(7);
+    expect(hits, `reaction ${reaction}`).toBeLessThan(20);
   }
-  expect(gates).toBeGreaterThanOrEqual(7);
+});
+it('a held arrow takes the bike aside, a released one lets it run straight again', () => {
+  const s = spec(kona, 1, rider), o = { ...start(), x: 162, v: 7 }; let asked = 0;
+  const ride = (held: number, seconds: number) => { for (let i = 0; i < seconds * 120; i++) { asked = press(asked, held, 1 / 120); step(o, s, { steer: guide(o, asked), gas: 1, brake: 0 }, 1 / 120); } };
+  ride(1, 1.5);
+  expect(o.z).toBeGreaterThan(0.6);
+  ride(0, 1.5);
+  expect(Math.abs(o.yaw)).toBeLessThan(0.12);
+  expect(Math.abs(o.lean)).toBeLessThan(0.12);
 });
 it('odd frames and riders of the constructor stay rideable', () => {
   for (const height of [100, 178, 230]) for (const b of [DEFAULTS, { ...DEFAULTS, chainstay: 330 }, { ...DEFAULTS, headAngle: 60, stack: 750 }, { ...DEFAULTS, reach: 250, headAngle: 80 }]) {

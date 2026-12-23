@@ -50,7 +50,7 @@ const SLOW = 1.5, GAP = 0.75, SPEEDS = 20;
 const sway = (v: number) => Math.min(1, Math.max(0, (3.5 - v) / 2)), SWAY = 1300, SWAY_RATE = 330;
 /** The same rider on any bike: hands that keep the lean with the least effort (a linear-quadratic regulator, by Riccati iteration). */
 export function rider(m: Matrices): Hands {
-  const dt = 1 / 60, cost = [30, 1, 5, 25], effort = 0.01; // chosen so that swinging over takes a person's time, about 0.8 s on the default Kona
+  const dt = 1 / 60, cost = [30, 1, 5, 8], effort = 0.01; // chosen so that swinging over takes a good rider's time, about 0.65 s on the default Kona
   // 4 × 4 matrices row by row, in place: this runs thousands of rounds each time the geometry changes
   const A = new Float64Array(16), P = new Float64Array(16), Q = new Float64Array(16), F = new Float64Array(16), B = new Float64Array(4), PB = new Float64Array(4);
   cost.forEach((q, i) => { P[i * 5] = q; });

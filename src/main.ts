@@ -57,7 +57,7 @@ const TABS = [['geo', 'Рама'], ['bar', 'Руль'], ['rider', 'Райдер'
 const stage = $('.stage'), art = $<SVGSVGElement>('#art');
 let scene: ReturnType<typeof mount> | undefined;
 let artKey = '', modelKey = '';
-let ride: ReturnType<typeof mountRide> | undefined;
+let ride: Awaited<ReturnType<typeof mountRide>> | undefined;
 function drawStage() {
   if (view !== 'ride') ride?.pause();
   else if (!ride) return void loadRide();
@@ -106,8 +106,7 @@ function loadRide() {
     box.textContent = 'Загрузка поездки…';
     try {
       const { mountRide } = await import('./ride');
-      box.textContent = '';
-      ride = mountRide(box, $('#ride-panel'));
+      ride = await mountRide(box, $('#ride-panel'));
       pickBy($('#ride-panel .rival'), 'vs', $('#compare'));
       if (view === 'ride') drawStage();
     } catch {

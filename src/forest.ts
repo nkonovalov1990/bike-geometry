@@ -2,10 +2,36 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GATES, TRUNK, height, middle, narrow } from './physics';
+// photographs: Poly Haven, CC0
+import bark from './textures/bark.webp';
+import barkRelief from './textures/bark-relief.webp';
+import branch from './textures/branch.webp';
+import earth from './textures/earth.webp';
+import earthRelief from './textures/earth-relief.webp';
+import fern from './textures/fern.webp';
+import grass from './textures/grass.webp';
+import gravel from './textures/gravel.webp';
+import gravelRelief from './textures/gravel-relief.webp';
+import needles from './textures/needles.webp';
+import needlesRelief from './textures/needles-relief.webp';
+import sky from './textures/sky.webp';
+
+const PHOTOS = { bark, barkRelief, branch, earth, earthRelief, fern, grass, gravel, gravelRelief, needles, needlesRelief, sky };
+export type Photos = Record<keyof typeof PHOTOS, THREE.Texture>;
+export async function photos(): Promise<Photos> {
+  const loader = new THREE.TextureLoader();
+  return Object.fromEntries(await Promise.all(Object.entries(PHOTOS).map(async ([name, url]) => {
+    const t = await loader.loadAsync(url);
+    t.anisotropy = 8;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    if (!name.endsWith('Relief')) t.colorSpace = THREE.SRGBColorSpace;
+    return [name, t];
+  }))) as Photos;
+}
 
 /** Towards the sun: from the right and a little ahead, so that shadows fall across the track. */
 export const SUN = new THREE.Vector3(0.3, 0.95, 0.72).normalize();
-const X0 = -60, X1 = 620, ROAD = 3.9, PATH = 0.62, CHUNK = 68, TAU = Math.PI * 2;
+const X0 = -60, X1 = 620, ROAD = 3.9, PATH = 0.62, CHUNK = 34, TAU = Math.PI * 2;
 /** The same forest every time. */
 const random = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
@@ -15,7 +41,7 @@ export function ground(x: number, z: number) {
   return height(x) + soft * (out * 0.1 + 1.1 * Math.sin(x * 0.045 + side) + 0.6 * Math.sin(x * 0.13 + z * 0.11 + side) + 0.8);
 }
 
-type Kind = 'spruce' | 'pine' | 'grass' | 'rock';
+type Kind = 'spruce' | 'pine' | 'grass' | 'rock' | 'fern';
 export type Plant = { kind: Kind; x: number; z: number; size: number; turn: number; tone: number };
 /** Half the width of the track. */
 export const half = (x: number) => ROAD + (PATH - ROAD) * narrow(x);
@@ -46,91 +72,91 @@ export function plants(): Plant[] {
     if (r() < 0.3) put('rock', x + r() * 3, side * (7.4 + r() * 9), 0.15 + r() ** 3 * 0.75);
     for (let i = 0; i < 9; i++) put('grass', x + r() * 3.1, side * (4.7 + r() ** 1.6 * 12), 0.5 + r() * 0.8);
   }
+  // undergrowth, with its own dice, so that the trees stay where they are
+  const u = random(41);
+  for (let x = X0; x < X1; x += 1.6) for (const side of [-1, 1]) for (let i = 0; i < 5; i++) {
+    const px = x + u() * 1.6, z = side * (narrow(px) > 0.5 ? 1.2 + u() * 13 : 4.5 + u() ** 1.5 * 15), off = Math.abs(z - middle(px)), size = 0.6 + u() * 0.7, turn = u() * TAU, tone = u();
+    if (off > half(px) + 0.7) all.push({ kind: i < 2 && Math.sin(px * 0.31 + side) + Math.sin(z * 0.6) > -0.2 ? 'fern' : 'grass', x: px, z, size: size * (narrow(px) > 0.5 ? 0.7 : 1), turn, tone });
+  }
   return all;
 }
 
-function canvas(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, repeat = true) {
+function canvas(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) {
   const e = document.createElement('canvas');
   e.width = w; e.height = h;
   draw(e.getContext('2d')!);
   const t = new THREE.CanvasTexture(e);
-  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 8;
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
-/** Specks that repeat without a seam. */
-function specks(c: CanvasRenderingContext2D, n: number, size: number, tones: string[], r: () => number, long = 1) {
-  const w = c.canvas.width;
-  for (let i = 0; i < n; i++) {
-    c.fillStyle = tones[Math.floor(r() * tones.length)]!;
-    const x = r() * w, y = r() * w, s = size * (0.4 + r()), a = r() * TAU;
-    for (const dx of [0, -w]) for (const dy of [0, -w]) { c.beginPath(); c.ellipse(x + dx, y + dy, s * long, s, a, 0, TAU); c.fill(); }
-  }
-}
 
 // ---------- plants ----------
-/** Fir branches seen from above, spread around the trunk. */
-const branches = () => canvas(512, 512, (c) => {
-  const r = random(3);
-  c.translate(256, 256);
-  for (let i = 0; i < 17; i++) {
-    c.save();
-    c.rotate((i / 17) * TAU + r() * 0.2);
-    const len = 205 + r() * 48;
-    c.strokeStyle = '#4d3b28'; c.lineWidth = 4;
-    c.beginPath(); c.moveTo(0, 0); c.lineTo(len - 8, 0); c.stroke();
-    for (let x = 14; x < len; x += 9) for (const s of [-1, 1]) { // twigs, each with its needles
-      const reach = Math.min(54, x * 0.42) * (1 - (x / len) ** 3 * 0.75) + 7;
-      for (let q = 0; q <= 1; q += 0.13) {
-        const px = x + q * reach * 0.75, py = s * q * reach, g = 105 + r() * 90 + q * 30;
-        c.strokeStyle = `rgb(${g * 0.64},${g * 0.9},${g * 0.6})`; c.lineWidth = 3.4;
-        c.beginPath(); c.moveTo(px, py); c.lineTo(px + 9 + r() * 5, py + s * (3 + r() * 5)); c.moveTo(px, py); c.lineTo(px + 8, py - s * 5); c.stroke();
-      }
-    }
-    c.restore();
-  }
-}, false);
-const blades = () => canvas(256, 256, (c) => {
-  const r = random(5);
-  c.lineCap = 'round';
-  for (let i = 0; i < 64; i++) {
-    const x = 60 + r() * 136, lean = (x - 128) * 0.7 + (r() - 0.5) * 60, h = 90 + r() * 150, g = 110 + r() * 100;
-    c.strokeStyle = `rgb(${g * 0.78},${g},${g * 0.42})`; c.lineWidth = 2.5 + r() * 3;
-    c.beginPath(); c.moveTo(x, 256); c.quadraticCurveTo(x + lean * 0.2, 256 - h * 0.6, x + lean, 256 - h); c.stroke();
-  }
-}, false);
-
-const shade = (g: THREE.BufferGeometry, tone: (x: number, y: number, z: number) => number, tint = '#ffffff') => { // colour and darkness baked into vertices
+const shade = (g: THREE.BufferGeometry, tone: (x: number, y: number, z: number) => number, tint: THREE.ColorRepresentation = '#ffffff') => { // colour and darkness baked into vertices
   const p = g.attributes.position!, c = new Float32Array(p.count * 3), hue = new THREE.Color(tint), k = new THREE.Color();
   for (let i = 0; i < p.count; i++) k.copy(hue).multiplyScalar(tone(p.getX(i), p.getY(i), p.getZ(i))).toArray(c, i * 3);
   return g.setAttribute('color', new THREE.BufferAttribute(c, 3));
 };
-/** One drooping whorl of branches; normals point up and out, so the crown is lit as one body. */
-function whorl(y: number, radius: number, drop: number, turn: number, dx = 0, dz = 0) {
-  const seg = 12, g = new THREE.RingGeometry(0.001, 1, seg, 2), p = g.attributes.position!, n = g.attributes.normal!, uv = g.attributes.uv!;
+type Limb = { y: number; length: number; turn: number; droop: number; second: boolean; steps: number; wide: number };
+/** One branch: a photograph on a strip that is folded along the stem and bends down; normals point up and out, so the crown is lit as one body. */
+function limb({ y, length, turn, droop, second, steps, wide }: Limb) {
+  const g = new THREE.PlaneGeometry(1, 1, steps, steps > 2 ? 2 : 1), p = g.attributes.position!, n = g.attributes.normal!, uv = g.attributes.uv!, c = Math.cos(turn), s = Math.sin(turn), w = length * wide;
   for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), z = p.getY(i), d = Math.hypot(x, z), a = Math.atan2(z, x) + turn, wave = 1 + 0.12 * Math.sin(a * 5 + y * 7);
-    uv.setXY(i, 0.5 + x * 0.5, 0.5 + z * 0.5);
-    p.setXYZ(i, Math.cos(a) * d * radius * wave + dx, y - drop * d ** 1.4 * wave, Math.sin(a) * d * radius * wave + dz);
-    n.setXYZ(i, Math.cos(a) * 0.75, 0.65, Math.sin(a) * 0.75);
+    const t = uv.getX(i), e = uv.getY(i) * 2 - 1, out = t * length, down = droop * length * (t ** 1.5 - 0.35 * t ** 4) + Math.abs(e) * w * 0.17;
+    uv.setY(i, (uv.getY(i) + (second ? 0 : 1)) / 2);
+    p.setXYZ(i, c * out - s * e * w * 0.5, y - down, s * out + c * e * w * 0.5);
+    n.setXYZ(i, c * 0.7 - s * e * 0.45, 0.65, s * 0.7 + c * e * 0.45);
   }
-  return shade(g, (x, _, z) => 0.38 + 0.62 * Math.min(1, Math.hypot(x - dx, z - dz) / radius));
+  return shade(g, (x, _, z) => 0.3 + 0.7 * Math.min(1, Math.hypot(x, z) / length));
 }
-const trunkOf = (h: number, r: number) => shade(new THREE.CylinderGeometry(r * 0.18, r, h, 7, 4).translate(0, h / 2 - 0.4, 0), (_, y) => 0.6 + 0.4 * Math.min(1, y / h), '#94806c');
-function spruce() {
-  const r = random(11), layers = Array.from({ length: 19 }, (_, i) => { const t = i / 18, radius = 2.7 * (1 - t) ** 0.85 + 0.28; return whorl(1.3 + t * 11.9, radius * (0.9 + r() * 0.2), radius * 0.52, r() * TAU); });
-  return { crown: mergeGeometries(layers), core: mergeGeometries([trunkOf(12.6, 0.2), shade(new THREE.ConeGeometry(1, 11.2, 7, 1, true).translate(0, 6.9, 0), () => 1, '#1c2e1a')].map((g) => g.toNonIndexed())) };
+/** Trunk with a root flare; the bark goes around it once. */
+function trunkOf(h: number, r: number, crown: number) {
+  const g = new THREE.CylinderGeometry(1, 1, 1, 10, 9), p = g.attributes.position!, uv = g.attributes.uv!, low = new THREE.Color(1.5, 1.45, 1.4), high = new THREE.Color(...(crown > 5 ? [3.4, 2, 1.2] : [1.5, 1.45, 1.4]) as [number, number, number]), c = new Float32Array(p.count * 3), k = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    const t = Math.max(0, p.getY(i) + 0.5) ** 2.2, y = t * h, wide = r * (1 - 0.82 * t) * (1 + 0.5 * Math.exp(-y / 0.25));
+    p.setXYZ(i, p.getX(i) * wide, y - 0.3, p.getZ(i) * wide);
+    uv.setXY(i, uv.getX(i), y / (TAU * r));
+    k.copy(low).lerp(high, THREE.MathUtils.smoothstep(y, crown * 0.4, crown)).multiplyScalar(0.55 + 0.45 * Math.min(1, y / 2)).toArray(c, i * 3); // old pines are orange higher up
+  }
+  g.computeVertexNormals();
+  return g.setAttribute('color', new THREE.BufferAttribute(c, 3));
 }
-function pine() {
-  const r = random(23), layers = Array.from({ length: 15 }, (_, i) => { const t = i / 14, a = i * 2.4, out = (1 - t) * 1.2; return whorl(8.6 + t * 7, 1.5 + (1 - t) * 0.7 + r() * 0.4, 0.35, r() * TAU, Math.cos(a) * out, Math.sin(a) * out); });
-  return { crown: mergeGeometries(layers), core: trunkOf(15.8, 0.26) };
+/** `near` trees have a branch for a branch, those in the depth of the wood fewer and broader ones. */
+function spruce(near: boolean) {
+  const r = random(11), rows = near ? 20 : 11, each = near ? 6 : 4, limbs: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < rows; i++) for (let k = 0; k < each; k++) {
+    const t = (i + (k / each) * 0.9) / rows, radius = 2.75 * (1 - t) ** 0.85 + 0.3;
+    limbs.push(limb({ y: 1.2 + t * 12 + (r() - 0.5) * 0.5, length: radius * (0.8 + r() * 0.35), turn: (k + (i % 2) * 0.5 + r() * 0.35) * (TAU / each), droop: 0.62 - t * 0.85 + r() * 0.12, second: r() < 0.5, steps: near ? 3 : 2, wide: near ? 0.82 : 1.35 }));
+  }
+  return { crown: mergeGeometries(limbs), core: trunkOf(13.3, 0.2, 0) };
+}
+function pine(near: boolean) {
+  const r = random(23), rows = near ? 12 : 7, each = near ? 6 : 4, limbs: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < rows; i++) for (let k = 0; k < each; k++) {
+    const t = (i + r() * 0.8) / rows;
+    limbs.push(limb({ y: 8.4 + t * 7.2, length: (2.5 * Math.sin(0.5 + t * 2.2) + 0.35) * (0.7 + r() * 0.5), turn: (k + r() * 0.8) * (TAU / each) + i * 2.4, droop: 0.1 - t * 0.45 + r() * 0.15, second: r() < 0.5, steps: near ? 3 : 2, wide: near ? 0.85 : 1.3 }));
+  }
+  return { crown: mergeGeometries(limbs), core: trunkOf(15.8, 0.26, 9) };
 }
 function tuft() {
   return mergeGeometries([0, 1, 2].map((i) => {
-    const g = new THREE.PlaneGeometry(0.8, 0.5).translate(0, 0.23, 0).rotateY((i * Math.PI) / 3);
+    const g = new THREE.PlaneGeometry(0.9, 0.45).translate(0, 0.21, 0).rotateY((i * Math.PI) / 3), uv = g.attributes.uv!;
+    for (let k = 0; k < 4; k++) uv.setXY(k, (uv.getX(k) + (i % 2)) / 2, (uv.getY(k) + (i > 1 ? 0 : 1)) / 2);
     g.attributes.normal!.array.forEach((_, k, a) => { a[k] = k % 3 === 1 ? 1 : 0; });
-    return shade(g, (_, y) => 0.45 + 0.55 * Math.min(1, y / 0.5));
+    return shade(g, (_, y) => 0.5 + 0.5 * Math.min(1, y / 0.4));
+  }));
+}
+function fronds() {
+  const r = random(5);
+  return mergeGeometries(Array.from({ length: 9 }, (_, k) => {
+    const g = new THREE.PlaneGeometry(1, 1, 4, 1), p = g.attributes.position!, n = g.attributes.normal!, uv = g.attributes.uv!, a = ((k + r() * 0.6) / 9) * TAU, c = Math.cos(a), s = Math.sin(a), long = 0.6 + r() * 0.25, up = 0.75 + r() * 0.5;
+    for (let i = 0; i < p.count; i++) {
+      const t = uv.getX(i), e = (uv.getY(i) - 0.5) * 0.24 * long * 1.1;
+      p.setXYZ(i, c * t * long - s * e, up * long * (t - 0.72 * t * t), s * t * long + c * e);
+      n.setXYZ(i, c * 0.35, 0.9, s * 0.35);
+    }
+    return shade(g, (x, _, z) => 0.4 + 0.6 * Math.min(1, Math.hypot(x, z) / 0.45));
   }));
 }
 function rock() {
@@ -144,7 +170,7 @@ function rock() {
 }
 
 // ---------- the scene ----------
-export function forest(scene: THREE.Scene) {
+export function forest(scene: THREE.Scene, photo: Photos) {
   const r = random(1), flat = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ roughness: 1, ...o });
   const all = plants(), rows = new Map<number, Plant[]>();
   for (const p of all) if (p.kind === 'spruce' || p.kind === 'pine') { const k = Math.floor(p.x / 4); rows.set(k, [...(rows.get(k) ?? []), p]); }
@@ -180,37 +206,43 @@ export function forest(scene: THREE.Scene) {
   // ground: moss and needles, barer beside the road
   const zs = [0.8, 2, 3.2, 4.4, 5.2, 6.2, 7.2, 8.5, 10, 12, 15, 19, 25, 33, 45, 65, 95, 150], lanes = [...zs.map((z) => -z).reverse(), ...zs];
   const nx = X1 - X0, land = new THREE.PlaneGeometry(1, 1, nx, lanes.length - 1), pos = land.attributes.position!, uv = land.attributes.uv!, tint = new Float32Array(pos.count * 3);
-  const gravel = new THREE.Color('#a39a88'), moss = new THREE.Color('#5f7038'), needles = new THREE.Color('#7a5f3d'), mix = new THREE.Color();
+  const pebbly = new THREE.Color(1.1, 1.55, 2.4), moss = new THREE.Color(0.4, 0.85, 0.6), brown = new THREE.Color(0.8, 0.85, 0.95), mix = new THREE.Color(); // they tint the photograph of the forest floor
   for (let j = 0; j < lanes.length; j++) for (let i = 0; i <= nx; i++) {
     const k = j * (nx + 1) + i, x = X0 + i, z = lanes[j]!, a = Math.abs(z), patch = 0.5 + 0.5 * Math.sin(x * 0.21 + z * 0.5) * Math.sin(x * 0.083 - z * 0.27);
     pos.setXYZ(k, x, ground(x, z) - 0.03, z);
-    uv.setXY(k, x / 3.2, z / 3.2);
-    mix.copy(moss).lerp(needles, patch * 0.75).lerp(gravel, 0.6 * THREE.MathUtils.smoothstep(-a, -6.2 - patch, -4.4) * (1 - narrow(x))).multiplyScalar(open(x, z)).toArray(tint, k * 3);
+    uv.setXY(k, x / 2.6, z / 2.6);
+    mix.copy(moss).lerp(brown, patch * 0.8).lerp(pebbly, 0.6 * THREE.MathUtils.smoothstep(-a, -6.2 - patch, -4.4) * (1 - narrow(x))).multiplyScalar(open(x, z)).toArray(tint, k * 3);
   }
   land.setAttribute('color', new THREE.BufferAttribute(tint, 3));
   land.computeVertexNormals();
-  const floor = new THREE.Mesh(land, flat({ vertexColors: true, map: canvas(512, 512, (c) => { c.fillStyle = '#b4b4b4'; c.fillRect(0, 0, 512, 512); specks(c, 5200, 4, ['#8d8d8d', '#d2d2d2', '#a0a0a0', '#6f6f6f', '#e6e6e6'], r); specks(c, 2600, 1.1, ['#5c5c5c', '#f2f2f2', '#7a7a7a'], r, 9); }) }));
+  const floor = new THREE.Mesh(land, flat({ vertexColors: true, map: photo.needles, normalMap: photo.needlesRelief }));
   floor.receiveShadow = true;
   scene.add(floor);
 
   // the track: loose stones on the road, trodden earth on the path; its edges fade into the grass
-  const across = 24, nt = (X1 - X0) * 2, track = new THREE.PlaneGeometry(1, 1, nt, across), tp = track.attributes.position!, tu = track.attributes.uv!, tone = new Float32Array(tp.count * 4);
-  const stones = new THREE.Color('#c9bda6'), worn = new THREE.Color('#ddd3bf'), weeds = new THREE.Color('#8f9466'), earth = new THREE.Color('#8a6c4c');
+  const across = 24, nt = (X1 - X0) * 2, track = new THREE.PlaneGeometry(1, 1, nt, across), tp = track.attributes.position!, tu = track.attributes.uv!, tone = new Float32Array(tp.count * 4), trod = new Float32Array(tp.count);
+  const stones = new THREE.Color(0.56, 0.48, 0.4), worn = new THREE.Color(0.95, 0.83, 0.7), weeds = new THREE.Color(0.25, 0.32, 0.14), soil = new THREE.Color(1.5, 1.45, 1.4);
   for (let j = 0; j <= across; j++) for (let i = 0; i <= nt; i++) {
     const k = j * (nt + 1) + i, x = X0 + i / 2, s = (j / across) * 2 - 1, a = Math.abs(s), path = narrow(x), z = middle(x) + s * (half(x) + 0.35) + 0.12 * Math.sin(x * 1.7 + s * 3) * a;
     tp.setXYZ(k, x, height(x) - 0.012 * (1 - a), z);
-    tu.setXY(k, x / 1.6, z / 1.6);
+    tu.setXY(k, x / 3, z / 3);
     const rut = Math.exp(-(((a - 0.42) / 0.13) ** 2)), ridge = Math.exp(-((s / 0.13) ** 2)) * (0.5 + 0.5 * Math.sin(x * 0.37) * Math.sin(x * 0.11));
-    mix.copy(stones).lerp(worn, rut).lerp(weeds, ridge * 0.7).lerp(earth, path).multiplyScalar(open(x, z)).toArray(tone, k * 4);
+    mix.copy(stones).lerp(worn, rut).lerp(weeds, ridge * 0.7).lerp(soil, path).multiplyScalar(open(x, z)).toArray(tone, k * 4);
+    trod[k] = Math.max(path, 0.3 + 0.3 * rut + 0.12 * Math.sin(x * 0.9 + s * 4) * Math.sin(x * 0.23)); // earth shows through the gravel, most in the ruts
     tone[k * 4 + 3] = 1 - THREE.MathUtils.smoothstep(a, path > 0.5 ? 0.55 : 0.82, 1);
   }
   track.setAttribute('color', new THREE.BufferAttribute(tone, 4));
+  track.setAttribute('trod', new THREE.BufferAttribute(trod, 1));
   track.computeVertexNormals();
-  const way = new THREE.Mesh(track, flat({ vertexColors: true, transparent: true, map: canvas(512, 512, (c) => {
-    c.fillStyle = '#a9a7a2'; c.fillRect(0, 0, 512, 512);
-    specks(c, 9000, 2.2, ['#8b8984', '#c4c2bd', '#9b9993', '#d8d6d0', '#77756f', '#b5b2ab'], r, 1.35);
-    specks(c, 700, 5, ['#d3d0c9', '#8f8d88', '#bcb9b2', '#e4e2dc'], r, 1.3);
-  }) }));
+  const surface = flat({ vertexColors: true, transparent: true, map: photo.gravel, normalMap: photo.gravelRelief, normalScale: new THREE.Vector2(1.6, 1.6) });
+  surface.onBeforeCompile = (s) => { // gravel turns into trodden earth
+    Object.assign(s.uniforms, { earth: { value: photo.earth }, earthRelief: { value: photo.earthRelief } });
+    s.vertexShader = s.vertexShader.replace('void main() {', 'attribute float trod; varying float vTrod;\nvoid main() { vTrod = trod;');
+    s.fragmentShader = s.fragmentShader.replace('void main() {', 'uniform sampler2D earth, earthRelief; varying float vTrod;\nvoid main() {')
+      .replace('#include <map_fragment>', 'diffuseColor *= mix(texture2D(map, vMapUv), texture2D(earth, vMapUv), vTrod);')
+      .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replaceAll('texture2D( normalMap, vNormalMapUv )', 'mix(texture2D(normalMap, vNormalMapUv), texture2D(earthRelief, vNormalMapUv), vTrod)'));
+  };
+  const way = new THREE.Mesh(track, surface);
   way.receiveShadow = true;
   way.renderOrder = -1;
   scene.add(way);
@@ -227,7 +259,7 @@ export function forest(scene: THREE.Scene) {
       }
     }
   }) });
-  far.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'diffuseColor.a *= smoothstep(48.0, 62.0, vFogDepth);\n#include <opaque_fragment>'); };
+  far.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'diffuseColor.a *= smoothstep(34.0, 46.0, vFogDepth);\n#include <opaque_fragment>'); };
   strip(-7.5, 7.5, 0.012, far, [90, 15]);
 
   // plants, in stretches of road so that those behind the camera are skipped
@@ -235,22 +267,28 @@ export function forest(scene: THREE.Scene) {
     const m = flat({ map, vertexColors: true, alphaTest: 0.35, side: THREE.DoubleSide });
     m.alphaToCoverage = true;
     m.onBeforeCompile = (s) => { clear(s); s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')) // lit by its own normals from both sides
-      .replace('#include <map_fragment>', '#include <map_fragment>\n vec2 px = fwidth(vMapUv) * 512.0; diffuseColor.a *= 1.0 + 0.45 * max(0.0, log2(max(px.x, px.y)));')
+      .replace('#include <map_fragment>', '#include <map_fragment>\n vec2 px = fwidth(vMapUv) * vec2(textureSize(map, 0)); diffuseColor.a *= 1.0 + 0.45 * max(0.0, log2(max(px.x, px.y)));')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.directDiffuse *= 1.0 + 0.7 * pow(max(0.0, dot(normalize(-vViewPosition), directionalLights[0].direction)), 3.0);'); }; // needles and blades glow against the sun; // small mipmaps lose alpha: far crowns stay dense
     return m;
   };
-  const needle = leaf(branches()), bark = flat({ vertexColors: true }), stone = flat({ vertexColors: true }), blade = leaf(blades());
-  bark.onBeforeCompile = clear;
-  const fir = spruce(), tall = pine();
-  const look: Record<Kind, { parts: [THREE.BufferGeometry, THREE.Material][]; from: string; to: string }> = {
-    spruce: { parts: [[fir.crown, needle], [fir.core, bark]], from: '#5f8a5c', to: '#8fae6a' },
-    pine: { parts: [[tall.crown, needle], [tall.core, bark]], from: '#7fa07a', to: '#a5b87c' },
-    grass: { parts: [[tuft(), blade]], from: '#6f8a4c', to: '#b3a468' },
-    rock: { parts: [[rock(), stone]], from: '#6f716c', to: '#8f8b80' },
-  };
+  const needle = leaf(photo.branch), wood = flat({ vertexColors: true, map: photo.bark, normalMap: photo.barkRelief }), stone = flat({ vertexColors: true, normalMap: photo.earthRelief, normalScale: new THREE.Vector2(1.5, 1.5) }), blade = leaf(photo.grass), lace = leaf(photo.fern);
+  wood.onBeforeCompile = clear;
+  const DEEP = 17, NEAR = 20, trees = [true, false].map((near) => ({ near, fir: spruce(near), tall: pine(near) }));
+  type Look = { kind: Kind; near?: boolean; parts: [THREE.BufferGeometry, THREE.Material][]; from: THREE.Color; to: THREE.Color };
+  const tones = (...[a, b]: [[number, number, number], [number, number, number]]) => ({ from: new THREE.Color(...a), to: new THREE.Color(...b) }); // tints of the photographs
+  const looks: Look[] = [
+    ...trees.flatMap(({ near, fir, tall }): Look[] => [
+      { kind: 'spruce', near, parts: [[fir.crown, needle], [fir.core, wood]], ...tones([0.85, 1.25, 1.5], [1.6, 1.75, 1.3]) },
+      { kind: 'pine', near, parts: [[tall.crown, needle], [tall.core, wood]], ...tones([1.2, 1.6, 2], [1.9, 2.1, 1.8]) },
+    ]),
+    { kind: 'grass', parts: [[tuft(), blade]], ...tones([1, 1.4, 1.2], [2.2, 2.1, 1.5]) },
+    { kind: 'fern', parts: [[fronds(), lace]], ...tones([1.1, 1.5, 1.5], [2, 2, 1.5]) },
+    { kind: 'rock', parts: [[rock(), stone]], ...tones([0.16, 0.165, 0.15], [0.27, 0.25, 0.21]) },
+  ];
   const at = new THREE.Object3D(), color = new THREE.Color(), white = new THREE.Color('#ffffff');
-  for (let x = X0; x < X1; x += CHUNK) for (const kind of Object.keys(look) as Kind[]) {
-    const here = all.filter((p) => p.kind === kind && p.x >= x && p.x < x + CHUNK), { parts, from, to } = look[kind];
+  const swaps: { m: THREE.Object3D; x: number; from: number; to: number }[] = []; // which distance ahead of the camera each one is for
+  for (let x = X0; x < X1; x += CHUNK) for (const { kind, near, parts, from, to } of looks) for (const deep of near === undefined ? [false] : near ? [false] : [false, true]) {
+    const here = all.filter((p) => p.kind === kind && Math.abs(p.z) < 36 /* deeper trees are hidden behind these */ && p.x >= x && p.x < x + CHUNK && (near === undefined || Math.abs(p.z) > DEEP === deep));
     if (!here.length) continue;
     for (const [geo, mat] of parts) {
       const m = new THREE.InstancedMesh(geo, mat, here.length);
@@ -260,19 +298,28 @@ export function forest(scene: THREE.Scene) {
         at.scale.set(p.size, p.size * (0.9 + p.tone * 0.3), p.size);
         at.updateMatrix();
         m.setMatrixAt(i, at.matrix);
-        m.setColorAt(i, mat === bark ? white : color.set(from).lerp(mix.set(to), p.tone));
+        m.setColorAt(i, mat === wood ? white : color.copy(from).lerp(to, p.tone));
       });
-      m.castShadow = kind !== 'grass';
+      m.castShadow = kind !== 'grass' && kind !== 'fern';
       m.receiveShadow = true;
       scene.add(m);
+      if (near) swaps.push({ m, x, from: -Infinity, to: NEAR }); // branch for branch only close by
+      else if (near === false && !deep) swaps.push({ m, x, from: NEAR, to: Infinity });
+      else if (kind === 'grass' || kind === 'fern') swaps.push({ m, x, from: -Infinity, to: 95 });
     }
   }
 
   // the sky travels with the camera
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(185, 24, 32), new THREE.MeshBasicMaterial({ fog: false, toneMapped: false /* as the fog */, depthWrite: false, side: THREE.BackSide, vertexColors: true }));
+  const heaven = { map: { value: photo.sky }, haze: { value: new THREE.Color() }, tint: { value: new THREE.Color() } };
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(185, 48, 24, 0, TAU, 0, (264 / 512) * Math.PI), new THREE.ShaderMaterial({
+    uniforms: heaven, depthWrite: false, side: THREE.BackSide,
+    vertexShader: 'varying vec2 vUv; varying float up; void main() { vUv = uv; up = normal.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform sampler2D map; uniform vec3 haze, tint; varying vec2 vUv; varying float up; void main() { vec3 c = texture2D(map, vUv).rgb; gl_FragColor = vec4(mix(haze, c * tint, smoothstep(0.0, 0.15, abs(up))), 1.0); }',
+  }));
+  dome.rotation.y = -1.77; // the sun of the photograph stands where SUN is
   dome.renderOrder = -1;
   scene.add(dome);
-  const fog = (scene.fog = new THREE.Fog(0xffffff, 22, 135));
+  const fog = (scene.fog = new THREE.Fog(0xffffff, 28, 170)), below = (scene.background = new THREE.Color());
 
   // what the bike and the crowns reflect: sky above, the wood around, ground below, brighter towards the sun
   const around = new THREE.Scene(), ball = new THREE.Mesh(new THREE.SphereGeometry(10, 48, 32), new THREE.MeshBasicMaterial({ side: THREE.BackSide, vertexColors: true })), v = new THREE.Vector3();
@@ -282,12 +329,9 @@ export function forest(scene: THREE.Scene) {
     strip, clear, around,
     /** Clear day in the light theme, dusk in the dark one. */
     air(dark: boolean) {
-      const haze = new THREE.Color(dark ? '#26343f' : '#cfdcdf'), top = new THREE.Color(dark ? '#0b1420' : '#6fa3cf'), p = dome.geometry.attributes.position!;
-      fog.color.copy(haze);
-      shade(dome.geometry, () => 1);
-      const c = dome.geometry.attributes.color!;
-      for (let i = 0; i < p.count; i++) { mix.copy(haze).lerp(top, THREE.MathUtils.smoothstep(p.getY(i) / 185, 0.12, 0.8)); c.setXYZ(i, mix.r, mix.g, mix.b); }
-      c.needsUpdate = true;
+      const haze = new THREE.Color(dark ? '#26343f' : '#cfdcdf'), top = new THREE.Color(dark ? '#0b1420' : '#6fa3cf');
+      for (const c of [fog.color, below, heaven.haze.value]) c.copy(haze).multiplyScalar(dark ? 1.1 : 1.15);
+      heaven.tint.value.set(dark ? '#4a5160' : '#ffffff').multiplyScalar(dark ? 1 : 1.7);
       const wood = new THREE.Color(dark ? '#16242a' : '#2c3d24'), soil = new THREE.Color(dark ? '#1a2024' : '#5d5440'), glow = new THREE.Color(dark ? '#6f8fc0' : '#ffe2b0');
       shade(ball.geometry, () => 1);
       const q = ball.geometry.attributes.position!, b = ball.geometry.attributes.color!;
@@ -301,6 +345,7 @@ export function forest(scene: THREE.Scene) {
     },
     follow(camera: THREE.Camera, x: number, y: number, z: number) {
       dome.position.copy(camera.position);
+      for (const s of swaps) { const ahead = s.x - camera.position.x; s.m.visible = ahead >= s.from && ahead < s.to; }
       camera.updateMatrixWorld();
       rider.value.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
     },

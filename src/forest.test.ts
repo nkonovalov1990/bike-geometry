@@ -25,10 +25,11 @@ it('the path goes through every slalom gate and joins the road', () => {
   for (const g of GATES) if (!g.fast) { expect(middle(g.x)).toBeCloseTo(g.z); expect(narrow(g.x)).toBe(1); }
   for (const x of [0, 20, 165, 300]) { expect(middle(x)).toBeCloseTo(0); expect(narrow(x)).toBe(0); }
 });
-it('a trunk stops the bike and lets it go on', () => {
+it('a trunk slows the bike, turns it aside and lets it go on', () => {
   const o = { ...start(), x: 9.7, z: 0.1, v: 8, lean: 0.4 };
   bump(o, [{ x: 10, z: 0 }]);
-  expect(o.v).toBe(2);
+  expect(o.v).toBeLessThan(8);
+  expect(o.yaw).toBeGreaterThan(0);
   expect(Math.hypot(o.x - 10, o.z)).toBeCloseTo(0.42);
   const free = { ...start(), x: 9, z: 0, v: 8 };
   bump(free, [{ x: 10, z: 0 }]);

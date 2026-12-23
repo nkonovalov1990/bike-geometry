@@ -67,9 +67,9 @@ export function flipTime(s: Spec): number {
 
 // ---------- the course ----------
 export type Gate = { x: number; z: number; half: number; fast: boolean };
-const SLALOM: Gate[] = Array.from({ length: 8 }, (_, i) => ({ x: 40 + i * 15, z: (i % 2 ? 1 : -1) * 1.9, half: 1.15, fast: false }));
+const SLALOM: Gate[] = Array.from({ length: 8 }, (_, i) => ({ x: 40 + i * 15, z: (i % 2 ? 1 : -1) * 1.4, half: 1.3, fast: false }));
 export const RAMP = 175, TOP = 232, DROP = 254, FOOT = 366, LINE = 396, END = 440, MAX_GRADE = 0.36;
-const SWEEPS: Gate[] = Array.from({ length: 4 }, (_, i) => ({ x: 274 + i * 28, z: i % 2 ? 2.2 : -2.2, half: 1.4, fast: true }));
+const SWEEPS: Gate[] = Array.from({ length: 4 }, (_, i) => ({ x: 274 + i * 28, z: i % 2 ? 1.6 : -1.6, half: 1.5, fast: true }));
 export const GATES = [...SLALOM, ...SWEEPS];
 export const smooth = (x: number, a: number, b: number) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 export const grade = (x: number) => MAX_GRADE * smooth(x, RAMP, RAMP + 36) * (1 - smooth(x, TOP - 9, TOP)) - 0.135 * smooth(x, DROP, DROP + 12) * (1 - smooth(x, FOOT - 14, FOOT));
@@ -80,15 +80,16 @@ export function middle(x: number): number {
   const i = SLALOM.findIndex((g) => g.x > x), b = SLALOM[i] ?? { x: 160, z: 0 }, a = i < 0 ? SLALOM.at(-1)! : SLALOM[i - 1] ?? { x: 25, z: 0 };
   return a.z + (b.z - a.z) * smooth(x, a.x, b.x);
 }
+const heading = (x: number) => Math.atan(middle(x + 0.5) - middle(x - 0.5));
 export const TRUNK = 0.42; // half a bar and half a trunk, m
-/** A trunk in the way: the bike glances off to the nearer side and loses its speed. */
+/** A trunk in the way: the bike glances off to the nearer side and loses speed. */
 export function bump(o: State, trunks: readonly { x: number; z: number }[]) {
   for (const t of trunks) {
     const dx = o.x - t.x, dz = o.z - t.z;
     if (Math.hypot(dx, dz) >= TRUNK) continue;
     o.z = t.z + (dz < 0 ? -1 : 1) * Math.sqrt(TRUNK ** 2 - dx ** 2);
-    o.v = Math.min(o.v, 2);
-    o.yaw *= 0.5;
+    o.v = Math.max(Math.min(o.v, 3), o.v * 0.97);
+    o.yaw = Math.sign(dz || 1) * 0.06 + heading(o.x); // back along the path, a little away from the trunk
     o.lean = o.leanRate = o.steer = o.steerRate = 0;
   }
 }
@@ -99,10 +100,16 @@ export const height = (x: number) => { const i = clamp(x / STEP, 0, table.length
 // ---------- one bike ----------
 export type Keys = { steer: number; gas: number; brake: number };
 export type State = { x: number; z: number; yaw: number; v: number; lean: number; leanRate: number; steer: number; steerRate: number; lift: number; liftRate: number; crank: number; rolled: number; front: number; dip: number };
-/** An arrow key held down asks for more and more lean, full after 0.4 s; released, it lets go twice as fast. All or nothing at once would throw the bike off the path. */
+/** What an arrow key asks for grows to full in 0.2 s and lets go faster. */
 export function press(asked: number, held: number, dt: number): number {
-  const rate = (held && held * asked >= 0 ? 2.5 : 5) * dt;
+  const rate = (held ? 5 : 8) * dt;
   return asked + clamp(held - asked, -rate, rate);
+}
+/** The rider's own skill: arrows choose a direction to the side of the track, the rider picks the lean for it in good time and straightens up when they are let go. Returns the lean to ask for, -1 to 1. */
+export function guide(o: State, asked: number): number {
+  const v = Math.max(o.v, 2), soon = o.yaw + ((G * Math.tan(o.lean + o.leanRate * 0.35)) / v) * 0.6; // a bike takes most of a second to answer; without the lean rate it weaves
+  const home = clamp((middle(o.x) - o.z) * 0.05, -0.08, 0.08) * (1 - Math.abs(asked)); // no key: gently towards the middle
+  return clamp(Math.atan((o.v * 3 * (heading(o.x + o.v * 0.6) * 0.6 + asked * 0.2 + home - soon)) / G) / MAX_LEAN, -1, 1) || 1e-6;
 }
 export const start = (): State => ({ x: 4, z: 0, yaw: 0, v: 0, lean: 0, leanRate: 0, steer: 0, steerRate: 0, lift: 0, liftRate: 0, crank: 0, rolled: 0, front: 0.4, dip: 0 });
 
@@ -111,7 +118,8 @@ export function step(o: State, s: Spec, keys: Keys, dt: number): void {
   // the rider pushes as hard as the hill needs plus a margin to accelerate, up to their power
   // a wheel in the air makes the rider push less, which costs speed, and lean over the bar
   const ease = clamp(1 - (o.lift - 0.06) / 0.2), forward = 0.2 * clamp((o.lift - 0.03) / 0.12);
-  const force = keys.gas * ease * Math.min(POWER / Math.max(o.v, 0.8), Math.max(0, pull) + 20 + (45 + 110 * clamp(1 - o.v / 5)) * clamp(1 - grade(o.x) / 0.15));
+  const pace = 1 - narrow(o.x) * clamp((o.v - 6) * 2); // no faster than 23 km/h between the trees
+  const force = keys.gas * pace * ease * Math.min(POWER / Math.max(o.v, 0.8), Math.max(0, pull) + 20 + (45 + 110 * clamp(1 - o.v / 5)) * clamp(1 - grade(o.x) / 0.15));
   const drag = o.v > 0.02 ? ROLL + DRAG * o.v ** 2 + keys.brake * braking(s) * M : 0;
   o.v = Math.max(0, o.v + ((force - drag - pull) / M) * dt);
   // the player asks for a lean; the rider's hands bring the bike there by turning the bar, and the turn follows from the bar alone

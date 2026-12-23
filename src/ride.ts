@@ -5,8 +5,9 @@ import { derived, points, type Base } from './geometry';
 import { buildModel, type Cockpit } from './model3d';
 import { build, cssColor, Geos, makeMats } from './scene3d';
 import { Figure } from './figure';
-import { SUN, forest, plants } from './forest';
-import { DROP, END, GATES, LINE, RAMP, TOP, braking, bump, climbLimit, flipTime, height, middle, narrow, pose, press, spec, start, step, stopping, TRUNK, turnRadius, type Keys, type Spec, type State } from './physics';
+import { SUN, forest, photos, plants } from './forest';
+import { makeLens } from './lens';
+import { DROP, END, GATES, LINE, RAMP, TOP, braking, bump, climbLimit, flipTime, guide, height, middle, narrow, pose, press, spec, start, step, stopping, TRUNK, turnRadius, type Keys, type Spec, type State } from './physics';
 
 const TOP_LIMIT = 60, DT = 1 / 120, TEST_SPEED = 40 / 3.6;
 type Model = { name: string; base: Base; paint: string; cockpit?: Cockpit };
@@ -18,10 +19,11 @@ const PANEL = `<div class="ride-boost"><span id="boost-label">Разница</sp
   <table><thead><tr><td></td><th scope="col"><i></i><span data-v="a-name"></span></th><th scope="col"><i></i><button type="button" class="rival" popovertarget="picker" title="Выбрать призрака" data-v="b-name"></button></th></tr></thead>
     <tbody class="ride-now">${part('Сейчас', [['Скорость, км/ч', 'speed'], ['Вес на переднем', 'front']])}</tbody>
     <tbody>${part('Заезд', [['Змейка', 'slalom'], ['Перёд в воздухе', 'lifted'], ['Дуги на спуске', 'sweep'], ['Тормозной путь', 'stop']])}${part('Расчёт по геометрии', [['Перекладка', 'flip'], ['Разворот', 'radius'], ['Отрыв переда', 'climb'], ['Тормоз с 40 км/ч', 'brake']])}${part('Рама', [['Head angle', 'head'], ['Trail', 'trail'], ['Wheelbase', 'base'], ['Chainstay', 'stay']])}</tbody></table>
-  <div class="ride-notes"><h2>Управление</h2><p>Стрелки: вверх — крутить, вниз — тормоз, влево и вправо — наклон: чем дольше держите, тем он сильнее. R — заново.</p></div>
+  <div class="ride-notes"><h2>Управление</h2><p>Стрелки: вверх — крутить, вниз — тормоз, влево и вправо — взять в сторону. Отпустите — райдер сам выровняется вдоль дороги. R — заново.</p></div>
   <div class="ride-notes"><h2>Что это за числа</h2><p>Перекладка — время из наклона 25° в одну сторону в 25° в другую на 20 км/ч. Наклон и руль считает модель Уиппла: она учитывает базу, вылет, угол рулевой, колёса и скорость. Это расчёт, а не замер. Разворот — самый тесный радиус. Тормозной путь — для сухой дороги с хорошим сцеплением, на рыхлом гравии он длиннее. Отрыв переда — крутизна, на которой переднее колесо начинает подниматься.</p><p>Призрак получает те же команды, что и вы. Усиление разницы меняет только то, как велосипед наклоняется и рулится.</p><p data-v="person"></p></div>`;
 
-export function mountRide(container: HTMLElement, panel: HTMLElement) {
+export async function mountRide(container: HTMLElement, panel: HTMLElement) {
+  const photo = await photos();
   // ---------- scene ----------
   container.innerHTML = `<div class="ride-view"></div><div class="ride-foot"><p aria-live="polite" data-v="stage"></p><div><i></i></div><button type="button" class="btn">Заново</button></div>
       <div class="ride-touch">${([['left', 'Влево'], ['right', 'Вправо'], ['down', 'Тормоз'], ['up', 'Газ']] as const).map(([k, t]) => `<button type="button" data-k="${k}">${t}</button>`).join('')}</div>`;
@@ -29,27 +31,25 @@ export function mountRide(container: HTMLElement, panel: HTMLElement) {
   const view = container.querySelector<HTMLElement>('.ride-view')!, again = container.querySelector<HTMLElement>('.btn')!, bar = container.querySelector<HTMLElement>('.ride-foot i')!;
   const now = panel.querySelector<HTMLElement>('.ride-now')!, result = panel.querySelector<HTMLElement>('.ride-result')!;
   const cells = new Map([...container.querySelectorAll<HTMLElement>('[data-v]'), ...panel.querySelectorAll<HTMLElement>('[data-v]')].map((e) => [e.dataset.v!, e]));
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const renderer = new THREE.WebGLRenderer({ antialias: false }); // the lens smooths edges itself
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
-  renderer.domElement.style.background = '#000'; // soft needle edges leave the canvas slightly transparent: the page must not shine through
   view.append(renderer.domElement);
   const scene = new THREE.Scene();
   const light = new THREE.PMREMGenerator(renderer);
   const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 200);
   const sun = new THREE.DirectionalLight(0xffffff, 1.9);
   sun.castShadow = true;
-  // the shadow map is a long strip of the course: 10 m behind the bike, 60 m ahead
-  const AHEAD = 36, ASIDE = 16, TEXEL = (2 * AHEAD) / 4096;
-  sun.shadow.mapSize.set(4096, Math.round((2 * ASIDE) / TEXEL));
+  // the shadow map is a long strip of the course: 10 m behind the bike, 42 m ahead
+  const AHEAD = 26, ASIDE = 13, WIDE = 2816, TEXEL = (2 * AHEAD) / WIDE;
+  sun.shadow.mapSize.set(WIDE, Math.round((2 * ASIDE) / TEXEL));
   sun.shadow.camera.up.set(0, 0, 1);
   Object.assign(sun.shadow.camera, { left: -AHEAD, right: AHEAD, top: ASIDE, bottom: -ASIDE, near: 1, far: 110 });
   sun.shadow.normalBias = 0.03;
   scene.add(sun, sun.target);
   const along = new THREE.Vector3().crossVectors(sun.shadow.camera.up, SUN).normalize(), across = new THREE.Vector3().crossVectors(SUN, along);
 
-  const world = forest(scene);
+  const world = forest(scene, photo), lens = makeLens(renderer, scene, camera, sun);
   const trunks = plants().filter((p) => (p.kind === 'pine' || p.kind === 'spruce') && Math.abs(p.z) < 6.2);
   const stopLine = new THREE.MeshStandardMaterial({ roughness: 0.8 });
   world.strip(-3.8, 3.8, 0.01, stopLine, [1, 1], LINE - 0.3, LINE + 0.3);
@@ -74,6 +74,7 @@ export function mountRide(container: HTMLElement, panel: HTMLElement) {
     stopLine.color.set(cssColor('--hot', '#e8430a'));
     sun.color.set(dark ? '#a9c4ea' : '#ffe3b8');
     sun.intensity = dark ? 2.6 : 5.5;
+    lens.beam.copy(sun.color).multiplyScalar(dark ? 0.016 : 0.013);
     scene.environment?.dispose();
     scene.environment = light.fromScene(world.around).texture;
     scene.environmentIntensity = dark ? 11 : 1.9;
@@ -82,6 +83,17 @@ export function mountRide(container: HTMLElement, panel: HTMLElement) {
 
   // ---------- bikes ----------
   const STEERED = /^(fork|frontWheel|discFront|caliperFront|bar$|stem|spacer|steerer|topCap)/, CRANK = /^(chainring|crank|pedal)/, REAR = /^(rearWheel|discRear|cog)/;
+
+  // cloth: knitted loops 2 mm apart and the soft light of fibres at the edges; skin glows red there instead
+  const loops = document.createElement('canvas'), pen = loops.getContext('2d')!;
+  loops.width = loops.height = 256;
+  pen.fillStyle = '#555'; pen.fillRect(0, 0, 256, 256);
+  pen.strokeStyle = '#fff'; pen.lineWidth = 4;
+  for (let y = 0; y < 256; y += 16) for (let x = 0; x < 256; x += 16) { pen.beginPath(); pen.moveTo(x + 2, y); pen.lineTo(x + 8, y + 12); pen.lineTo(x + 14, y); pen.stroke(); }
+  const weave = new THREE.CanvasTexture(loops);
+  weave.wrapS = weave.wrapT = THREE.RepeatWrapping;
+  weave.anisotropy = 8;
+  const knit = { bumpMap: weave, bumpScale: 1.5, sheen: 0.5, sheenRoughness: 0.6, sheenColor: 0xffffff };
 
   /** The site's 3D model, regrouped so that wheels, cranks and bar can move. */
   class Ride {
@@ -137,15 +149,16 @@ export function mountRide(container: HTMLElement, panel: HTMLElement) {
         if (REAR.test(part.id)) this.rear.push(o);
       }
       if (ghost) for (const m of this.cloth) Object.assign(m, { transparent: true, opacity: 0.42 }); // bar tape
-      const tone = (name: string, roughness = 0.85) => {
-        const m = new THREE.MeshStandardMaterial({ color: cssColor(ghost ? '--hot' : name, '#888'), roughness });
+      const tone = (name: string, roughness = 0.85, more: THREE.MeshPhysicalMaterialParameters = {}) => {
+        const m = ghost ? new THREE.MeshStandardMaterial({ roughness }) : new THREE.MeshPhysicalMaterial({ roughness, ...more });
+        m.color.set(cssColor(ghost ? '--hot' : name, '#888'));
         if (ghost) Object.assign(m, { transparent: true, opacity: 0.42 });
         this.cloth.push(m);
         return m;
       };
       this.accent = tone('--frame');
       if (!ghost) this.accent.color.set(model.paint);
-      this.figure = new Figure(pose(base, rider, model.cockpit), rider.height, p.htTop, this.axis, 107 + Math.max(0, base.tireRear / 2 - 21), { skin: tone('--skin'), top: tone('--jersey'), shorts: tone('--shorts'), shoe: tone('--shoe', 0.4), hair: tone('--hair', 1), lens: tone('--shoe', 0.08), accent: this.accent });
+      this.figure = new Figure(pose(base, rider, model.cockpit), rider.height, p.htTop, this.axis, 107 + Math.max(0, base.tireRear / 2 - 21), { skin: tone('--skin', 0.55, { sheen: 0.6, sheenRoughness: 0.5, sheenColor: 0xc4573a }), top: tone('--jersey', 0.8, knit), shorts: tone('--shorts', 0.6, { ...knit, sheenColor: 0x5a6070 }), shoe: tone('--shoe', 0.4), hair: tone('--hair', 1), lens: tone('--shoe', 0.08), accent: this.accent });
       const inner = new THREE.Group(); // rear contact point at the origin, metres
       inner.scale.setScalar(0.001);
       inner.position.set(-p.rearAxle.x / 1000, -p.groundY / 1000, 0);
@@ -154,6 +167,7 @@ export function mountRide(container: HTMLElement, panel: HTMLElement) {
       this.tilt.add(this.roll);
       this.root.add(this.tilt);
       scene.add(this.root);
+      this.root.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.castShadow = false; }); // tread and chain links: half the triangles, no visible shade
       if (!ghost) return;
       const veil = new THREE.MeshBasicMaterial({ transparent: true, colorWrite: false }), solid: THREE.Mesh[] = []; // depth first: the ghost shows its outside only
       this.cloth.push(veil);
@@ -170,7 +184,7 @@ export function mountRide(container: HTMLElement, panel: HTMLElement) {
       const o = this.state, before = o.x;
       if (o.x >= RAMP && o.x < TOP && o.lift > 0.02) this.lifted += DT;
       if (this.stop !== undefined || o.x > END) keys = { steer: 0, gas: 0, brake: 1 };
-      step(o, this.spec, keys, DT);
+      step(o, this.spec, { ...keys, steer: guide(o, keys.steer) }, DT);
       o.z = THREE.MathUtils.clamp(o.z, -5.6, 5.6);
       bump(o, trunks);
       GATES.forEach((g, i) => { if (before < g.x && o.x >= g.x) this.passed[i] = Math.abs(o.z - g.z) < g.half; });
@@ -235,6 +249,7 @@ export function mountRide(container: HTMLElement, panel: HTMLElement) {
 
   // ---------- texts ----------
   const touch = matchMedia('(pointer: coarse)').matches;
+  lens.simple = touch;
   const num = (n: number, d = 0) => n.toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d });
   const set = (id: string, t: string) => { const e = cells.get(id)!; if (e.textContent !== t) e.textContent = t; };
   function texts() {
@@ -327,18 +342,23 @@ export function mountRide(container: HTMLElement, panel: HTMLElement) {
     const turn = look - side * 1.15, cx = o.x + 0.5 - Math.cos(turn) * back, path = narrow(cx), cz = THREE.MathUtils.lerp(o.z - Math.sin(turn) * back, middle(cx), path * 0.85), // between the trees the camera keeps to the path
       ahead = 2.5 * (1 - side);
     camera.position.set(cx, Math.max(y, height(cx)) + 3 - side * 1.8 - path * 0.6, cz);
-    camera.lookAt(o.x + 0.5 + Math.cos(look) * ahead, height(o.x + 0.5 + ahead) + 0.6 + side * 0.2, o.z + Math.sin(look) * ahead);
-    const spot = sun.target.position.set(o.x + 25, height(o.x + 25), 0);
+    camera.lookAt(o.x + 0.5 + Math.cos(look) * ahead, height(o.x + 0.5 + ahead) + 1 - side * 0.2, o.z + Math.sin(look) * ahead);
+    const spot = sun.target.position.set(o.x + 16, height(o.x + 16), 0);
     for (const axis of [along, across]) { const d = spot.dot(axis); spot.addScaledVector(axis, Math.round(d / TEXEL) * TEXEL - d); } // whole texels, or the edges of shadows crawl
     sun.position.copy(spot).addScaledVector(SUN, 60);
     world.follow(camera, o.x + 0.5, y + 0.9, o.z);
-    renderer.render(scene, camera);
+    lens.render();
   }
   function frame(t: number) {
     if (last) {
       advance((t - last) / 1000);
       slow = Math.max(0, slow + (t - last > 26 ? 1 : -1));
-      if (slow > 45 && renderer.getPixelRatio() > 1) { slow = 0; renderer.setPixelRatio(1); sun.shadow.mapSize.multiplyScalar(0.5); sun.shadow.map?.dispose(); sun.shadow.map = null; } // a weak graphics card: smoothness before sharpness
+      if (slow > 45 && sharp > 1) { // a weak graphics card: smoothness first; a little sharpness goes, then beams and corner shadows
+        slow = 0;
+        if (sharp > 1.25) sharp = 1.25;
+        else { sharp = 1; lens.simple = true; sun.shadow.mapSize.multiplyScalar(0.5); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+        resize();
+      }
     }
     last = t;
     draw();
@@ -373,13 +393,17 @@ export function mountRide(container: HTMLElement, panel: HTMLElement) {
     restart();
   });
 
-  new ResizeObserver(() => {
+  let sharp = 1.5;
+  function resize() {
     const w = view.clientWidth, h = view.clientHeight;
     if (!w || !h) return;
+    renderer.setPixelRatio(Math.min(devicePixelRatio, sharp, Math.max(1, Math.sqrt(3e6 / (w * h))))); // at most 3 megapixels
     renderer.setSize(w, h, false);
+    lens.resize();
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-  }).observe(view);
+  }
+  new ResizeObserver(resize).observe(view);
 
   /** Builds both bikes anew and starts over. */
   function rebuild(a: Model, b: Model) {
