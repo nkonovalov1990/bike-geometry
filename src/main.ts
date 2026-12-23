@@ -1,6 +1,6 @@
 import './style.css';
 import { MODELS, PAINTS, modelIndex } from './catalog';
-import { ANGLE_KEYS, BASE_KEYS, RIM_SIZES, field, points, type Base, type FieldKey, type Pt } from './geometry';
+import { ANGLE_KEYS, BASE_KEYS, RIM_SIZES, derived, field, frameLines, isTriangle, points, type Base, type FieldKey, type Pt } from './geometry';
 import { conflicts, isFitKey, scaledRange, type BikeType, type Rider } from './fit';
 import { HELP, helpHtml } from './help';
 import { BAR_LIMITS, BAR_PRESETS, BAR_STYLES, COCKPIT_LIMITS, DEFAULT_COCKPIT, buildModel, type BarDims, type BarStyle, type Cockpit } from './model3d';
@@ -336,9 +336,13 @@ function drawContext() {
     context.innerHTML = `${warn ? `<p class="bad">${warn}</p>` : ''}<p><b>${NAME[active]}.</b> ${h.what.split(/\. | — /)[0]!.replace(/\.$/, '')}.</p><p><b>↑</b> ${h.more}</p><p><b>↓</b> ${h.less}</p>${u ? `<p>У ${TYPE_NAME[nearType()]} обычно <b>${u.map((n) => ru(n, 1)).join('–')}${ANGLE_KEYS.has(active) ? '°' : ' мм'}</b></p>` : ''}`;
     return;
   }
+  if (isTriangle(cur.base)) {
+    context.innerHTML = '<p><b>Складной треугольник.</b> Передняя труба здесь сразу и рулевая, и вилка. Нормы обычных рам к нему не подходят.</p><p>Наведите на параметр, и он подсветится на схеме.</p>';
+    return;
+  }
   const ms = metrics(cur.base);
   const s = ms.map((m) => ({ m, x: scalePos(m, m.value) })).filter(({ x }) => x < 0.36 || x > 0.64).sort((a, b) => Math.abs(b.x - 0.5) - Math.abs(a.x - 0.5)).slice(0, 3).map(({ m, x }) => PHRASE[m.key][x > 0.5 ? 1 : 0]).join(', ') || 'сбалансированный, без крайностей';
-  context.innerHTML = `<p><b>Похож на ${nearest(ms)[0]!.name}.</b> ${s[0]!.toUpperCase()}${s.slice(1)}.</p>${cur.base.rimFront < 559 && points(cur.base).frontRadius < 330 ? '<p>Колёса маленькие, а сравниваем со взрослыми велосипедами.</p>' : ''}${tab === 'geo' ? '<p>Наведите на параметр, и он подсветится на схеме. Выделенный участок шкалы показывает обычные значения.</p>' : ''}`;
+  context.innerHTML = `<p><b>${cur.base.nose ? 'Грузовой: переднее колесо поворачивает тяга от руля' : `Похож на ${nearest(ms)[0]!.name}`}.</b> ${s[0]!.toUpperCase()}${s.slice(1)}.</p>${!cur.base.rack && cur.base.rimFront < 559 && points(cur.base).frontRadius < 330 ? '<p>Колёса маленькие, а сравниваем со взрослыми велосипедами.</p>' : ''}${tab === 'geo' ? '<p>Наведите на параметр, и он подсветится на схеме. Выделенный участок шкалы показывает обычные значения.</p>' : ''}`;
 }
 
 // ---------- whole-page update ----------
@@ -438,8 +442,8 @@ $('#share').addEventListener('click', async () => {
 $('#fold').addEventListener('click', () => $('#fold').setAttribute('aria-expanded', String(!$('#app').classList.toggle('folded'))));
 
 const mini = (b: Base, c: string) => { // same scale for every model
-  const p = points(b), s = 0.049, q = (o: Pt) => `${f(46 + (o.x - (p.rearAxle.x + p.frontAxle.x) / 2) * s)},${f(53 - (o.y - p.groundY) * s)}`, w = (o: Pt, r: number) => { const [x, y] = q(o).split(','); return `<circle cx="${x}" cy="${y}" r="${f((r - 20) * s)}" stroke="var(--ink-2)" stroke-width="1.8"/>`; };
-  return `<svg viewBox="-5 0 102 56" aria-hidden="true">${w(p.rearAxle, p.rearRadius)}${w(p.frontAxle, p.frontRadius)}<path stroke="${c}" stroke-width="2.4" d="M${[p.rearAxle, p.topTubeJoint, p.htTop, p.htBottom, p.bb, p.rearAxle].map(q).join('L')}M${[p.bb, p.seatTop].map(q).join('L')}M${[p.htBottom, p.crown, p.frontAxle].map(q).join('L')}"/></svg>`;
+  const p = points(b), { frame, fork } = frameLines(b), s = Math.min(0.049, 100 / derived(b).totalLength), q = (o: Pt) => `${f(46 + (o.x - (p.rearAxle.x + p.frontAxle.x) / 2) * s)},${f(53 - (o.y - p.groundY) * s)}`, w = (o: Pt, r: number) => { const [x, y] = q(o).split(','); return `<circle cx="${x}" cy="${y}" r="${f((r - 20) * s)}" stroke="var(--ink-2)" stroke-width="1.8"/>`; };
+  return `<svg viewBox="-5 0 102 56" aria-hidden="true">${w(p.rearAxle, p.rearRadius)}${w(p.frontAxle, p.frontRadius)}<path stroke="${c}" stroke-width="2.4" d="${[...frame, ...fork].map((l) => `M${l.map(q).join('L')}`).join('')}"/></svg>`;
 };
 // ---------- bike picker: one menu, opened either to load a bike or to compare with it ----------
 const picker = $('#picker'), find = $<HTMLInputElement>('#find'), tall = $<HTMLInputElement>('#tall'), list = $('#bikes');
@@ -489,8 +493,8 @@ picker.addEventListener('toggle', (e) => {
 for (const el of [find, tall]) el.addEventListener('input', () => { drawBikes(); list.scrollTop = 0; });
 function choose(i: number) {
   picker.hidePopover();
-  const { base, paint, name } = MODELS[i]!;
-  if (mode === 'load') { load({ base: { ...base }, cockpit: DEFAULT_COCKPIT, paint, name }); return; }
+  const { base, paint, name, cockpit } = MODELS[i]!;
+  if (mode === 'load') { load({ base: { ...base }, cockpit: cockpit ?? DEFAULT_COCKPIT, paint, name }); return; }
   vs = i;
   if (view !== 'ride') view = '2d'; // the outline is on the drawing; in a ride the second bike is the ghost
   geoView = 'table';

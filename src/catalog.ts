@@ -1,4 +1,5 @@
-import { BASE_KEYS, DEFAULTS, points, type Base } from './geometry';
+import { BASE_KEYS, DEFAULTS, derived, points, type Base } from './geometry';
+import { BAR_PRESETS, type Cockpit } from './model3d';
 
 /** One number for every size, or one per size. */
 type Col = number | readonly number[];
@@ -10,9 +11,10 @@ export type Chart = {
   frontWheel?: readonly [rim: number, tire: number]; // when it differs from the rear one
   stack: Col; reach: Col; tt?: Col; seatTube: Col; headAngle: Col; seatAngle: Col; headTube: Col; bbDrop: Col; chainstay: Col; wheelbase: Col;
   forkOffset?: Col; forkLength?: Col; standover?: Col;
+  nose?: true; rack?: Col; cockpit?: Cockpit; // see `Base`: with a nose the published wheelbase says how long it is
   midStandover?: true; // standover is measured at the middle of the top tube, not above the BB
 };
-export type Model = { name: string; bike: string; size: string; note: string; paint: string; tall?: readonly [number, number]; base: Base };
+export type Model = { name: string; bike: string; size: string; note: string; paint: string; tall?: readonly [number, number]; base: Base; cockpit?: Cockpit };
 
 const at = (c: Col, i: number) => (typeof c === 'number' ? c : c[i]!);
 
@@ -27,6 +29,8 @@ export function toBase(c: Chart, i: number): Base {
   const a = (b.headAngle * Math.PI) / 180, s = (b.seatAngle * Math.PI) / 180;
   const front = at(c.wheelbase, i) + points(b).rearAxle.x, axle = b.bbDrop + rimFront / 2 + tireFront - rimRear / 2 - tireRear; // front axle, from the BB
   b.forkOffset = c.forkOffset === undefined ? Math.round((front - b.reach) * Math.sin(a) - (b.stack - axle) * Math.cos(a)) : at(c.forkOffset, i);
+  if (c.rack !== undefined) b.rack = at(c.rack, i);
+  if (c.nose) b.nose = Math.round((at(c.wheelbase, i) - derived(b).wheelbase) * 2) / 2;
   if (c.forkLength !== undefined) b.lowerStack = Math.max(0, Math.round((b.stack + b.forkOffset * Math.cos(a) - axle) / Math.sin(a) - b.headTube - at(c.forkLength, i)));
   if (c.standover !== undefined) {
     const y = at(c.standover, i) + points(b).groundY; // top tube height above the BB
@@ -41,6 +45,8 @@ const W29 = [622, 56] as const, W275 = [584, 56] as const, MIX = [W275, W275, W2
 const MIX_SIZES = ['S 27,5″', 'M 27,5″', 'M 29″', 'L 27,5″', 'L 29″', 'XL 29″'], ML = ['M', 'L', 'XL'], SL = ['S', 'M', 'L'], SXL = ['S', 'M', 'L', 'XL'];
 
 /** Append only, sizes included: shared links refer to the compared model by its index in MODELS. */
+const OMNIUM_TALL = ['155-165', '165-175', '175-185', '185-195', '195-205'];
+const UPRIGHT: Cockpit = { bar: 'riser', dims: { ...BAR_PRESETS.riser, width: 680 }, spacers: 60, stemLength: 80, stemAngle: 7 }; // as on the photos of the complete bikes
 export const CHARTS: readonly Chart[] = [
   // ---------- Shulz: charts from the product pages on shulz.ru ----------
   { bike: 'Shulz Big Time', sizes: SL, tall: ['159-173', '170-185', '183-195'], wheel: [584, 61], stack: [603, 607, 612], reach: [428, 457, 486], tt: [589, 620, 650], seatTube: [420, 450, 480], headAngle: 64, seatAngle: 75, headTube: [120, 125, 130], bbDrop: 58, chainstay: 425, wheelbase: [1165, 1196, 1227], forkOffset: 45, forkLength: 505, standover: [686, 708, 729] },
@@ -200,6 +206,21 @@ export const CHARTS: readonly Chart[] = [
   // r-m.de, in whole centimetres; fork offset follows from the published trail, bottom bracket drop from its 29 cm height. Its 49 cm standover
   // is not at the top tube, so top tube height is read off the side photo of size 51; its "top tube length" is not the effective one.
   { bike: 'Riese & Müller Multicharger3', note: 'электро', sizes: ['47', '51'], wheel: [559, 55], stack: [630, 640], reach: [400, 430], seatTube: [470, 510], headAngle: [69, 70], seatAngle: 74.5, headTube: [165, 170], bbDrop: 45, chainstay: 560, wheelbase: [1230, 1240], forkOffset: 42, standover: [720, 753] },
+  // ---------- Omnium ----------
+  // omniumcargo.com. Titanium frames repeat the steel ones within a millimetre, so they are not listed apart. Head tubes are not published except for Day Ripper
+  // and CXC: they follow from stack, fork length and rake. Cargo and Mini-Max have two head tubes; the angle is the rear one's, the front differs by 0.1° at most
+  // (75.5° of E-Mini-Max S must be a misprint of 73.5°). Tyres are the 55-622 and 55-406 of the complete bikes.
+  { bike: 'Omnium Cargo V3', note: 'сталь и титан', sizes: ['XS', 'S', 'M', 'L', 'XL'], tall: OMNIUM_TALL, wheel: [622, 55], frontWheel: [406, 55], stack: [533, 557, 581, 605.5, 634], reach: [349, 357, 375, 394, 415], tt: [505, 520, 545, 570, 600], seatTube: [495, 520, 545, 570, 600], headAngle: [74.5, 74.7, 75, 75.4, 75.5], seatAngle: 74, headTube: [290, 314, 338, 362, 391], bbDrop: 81, chainstay: 462, wheelbase: [1578, 1590, 1612, 1632, 1657], forkOffset: 45, forkLength: 298.5, standover: [745, 769.5, 793.5, 818, 846], nose: true, rack: 830, cockpit: UPRIGHT },
+  { bike: 'Omnium E-Cargo V3', note: 'электро', sizes: ['XS', 'S', 'M', 'L', 'XL'], tall: OMNIUM_TALL, wheel: [622, 55], frontWheel: [406, 55], stack: [544, 568, 592, 618, 628], reach: [349, 356, 373, 393, 414], tt: [505, 520, 545, 570, 600], seatTube: [495, 520, 545, 570, 600], headAngle: [74, 74, 74.5, 74.5, 75], seatAngle: 73.5, headTube: [291, 316, 339, 366, 375], bbDrop: 96, chainstay: 462, wheelbase: [1573, 1585, 1605, 1630, 1651], forkOffset: 45, forkLength: 295, standover: [738, 762, 786, 811, 829], nose: true, rack: 830, cockpit: UPRIGHT },
+  { bike: 'Omnium Mini-Max V3', note: 'сталь и титан', sizes: ['XS', 'S', 'M', 'L', 'XL'], tall: OMNIUM_TALL, wheel: [622, 55], frontWheel: [406, 55], stack: [533, 557, 581.5, 605.5, 634.5], reach: [347.5, 355.5, 373, 391, 412.5], tt: [505, 520, 545, 570, 600], seatTube: [495, 520, 545, 570, 600], headAngle: 73.6, seatAngle: 73.3, headTube: [293, 318, 344, 369, 399], bbDrop: 81, chainstay: 462, wheelbase: [1355, 1370, 1395, 1420, 1449.5], forkOffset: 45, forkLength: 298.5, standover: [745.5, 769.5, 793.5, 818, 846.5], nose: true, rack: 700, cockpit: UPRIGHT },
+  // The chart repeats the 1451 wheelbase of L for XL; the full length, 30 mm longer, gives 1481.
+  { bike: 'Omnium E-Mini-Max V3', note: 'электро', sizes: ['XS', 'S', 'M', 'L', 'XL'], tall: OMNIUM_TALL, wheel: [622, 55], frontWheel: [406, 55], stack: [533, 557, 576, 605.5, 634.5], reach: [347.5, 355, 374.5, 390.5, 412], tt: [505, 520, 545, 570, 600], seatTube: [495, 520, 545, 570, 600], headAngle: 73.5, seatAngle: 74, headTube: [294, 319, 339, 370, 400], bbDrop: 81, chainstay: 493, wheelbase: [1386.5, 1401, 1421, 1451, 1481], forkOffset: 45, forkLength: 298, standover: [745.5, 769.5, 793.5, 817.5, 846.5], nose: true, rack: 700, cockpit: UPRIGHT },
+  // XS is made as V3 only, Step Through as V3.1 only, the rest are the same in both. Its standover is not published: it is read off the side photo, like the 400 mm platform.
+  { bike: 'Omnium Mini V3, V3.1', note: 'сталь и титан', sizes: ['XS', 'Step Through', 'S', 'M', 'L', 'XL'], tall: ['155-165', '155-180', '165-175', '175-185', '185-195', '195-205'], wheel: [622, 55], frontWheel: [406, 55], stack: [528, 552, 552, 572, 601.5, 630], reach: [347, 380, 355, 369, 390.5, 411.5], tt: [505, 545, 520, 540, 570, 600], seatTube: [495, 520, 520, 540, 570, 600], headAngle: 73.5, seatAngle: [73.3, 73.3, 73, 73.5, 73.5, 73.5], headTube: [283, 308, 308, 329, 360, 390], bbDrop: 81, chainstay: 462, wheelbase: [992, 1030.8, 1006.5, 1026.5, 1057, 1086], forkOffset: 25, forkLength: 298, standover: [743, 548, 767, 786.5, 815.5, 844], rack: 400, cockpit: UPRIGHT },
+  { bike: 'Omnium Nano V1', sizes: [''], tall: ['160-190'], wheel: [406, 55], stack: 590, reach: 390, tt: 559, seatTube: 460, headAngle: 73.6, seatAngle: 74, headTube: 347, bbDrop: -26.8, chainstay: 380, wheelbase: 976, forkOffset: 25, forkLength: 298.5, standover: 728.5, rack: 400, cockpit: UPRIGHT },
+  // The chart repeats the 1042.5 wheelbase of S/M for L/XL; its other numbers give 1075.
+  { bike: 'Omnium Day Ripper', sizes: ['Step Through', 'S/M', 'L/XL'], tall: ['155-176', '164-181', '179-196'], wheel: [622, 38], stack: [579.1, 578.1, 616.1], reach: [385, 379.5, 400], tt: [573.2, 561.7, 594.2], seatTube: [480, 510, 570], headAngle: 71.5, seatAngle: 72.5, headTube: [160, 140, 180], bbDrop: 75, chainstay: 440, wheelbase: [1053.8, 1042.5, 1075], forkOffset: 57.5, standover: [716, 788.5, 838.5] },
+  { bike: 'Omnium CXC V4', note: 'та же геометрия у титановой CXC V3ir', sizes: ['XS', 'S', 'M', 'L', 'XL', 'XXL'], tall: ['150-160', '160-170', '170-180', '180-190', '190-200', '195-205'], wheel: [622, 40], stack: [497, 512, 543, 573, 602, 617], reach: [395, 402, 409, 422, 434, 434], tt: [520, 535, 555, 575, 595, 610], seatTube: [510, 530, 560, 590, 620, 640], headAngle: [73.5, 74, 74.5, 75, 75, 75], seatAngle: [76, 75.5, 75, 75, 75, 74], headTube: [66, 80, 110, 140, 170, 185], bbDrop: 58, chainstay: 410, wheelbase: [977, 985, 996, 1012, 1032, 1036], forkOffset: 45, forkLength: 396, standover: [782, 797, 828, 858, 888, 902] },
 ];
 
 const FIRST: readonly Pick<Model, 'bike' | 'size' | 'paint' | 'tall' | 'base'>[] = [
@@ -224,12 +245,28 @@ const FIRST: readonly Pick<Model, 'bike' | 'size' | 'paint' | 'tall' | 'base'>[]
 ];
 export const PAINTS = ['#2b5fd9', '#d8352f', '#e07a1f', '#d9a514', '#3f8f4f', '#148a8a', '#7a4fc9', '#d1568f', '#b8877c', '#7f8794'];
 
+// Strida publishes wheels, tyres and rider heights only. The frame is measured on the side photo of the 5 QR+ on strida.nl, scaled by its 40-305 tyres:
+// give or take 2 %. Every model shares the frame; they differ in wheels. "Head tube" is the front tube between its two joints, "seat tube"
+// the way from the bottom bracket to the rear tube, along the line of the saddle.
+const STRIDA = {
+  note: 'складной, рама измерена по фото', tall: [145, 200], cockpit: { bar: 'flat', dims: { ...BAR_PRESETS.flat, width: 560, backsweep: 5 }, spacers: 0, stemLength: 100, stemAngle: 0 },
+} satisfies Partial<Model>;
+const strida = (rim: number, tire: number): Base => ({
+  stack: 734, reach: -13, headAngle: 61, seatAngle: 65, headTube: 614, chainstay: 446, bbDrop: -85, forkOffset: 12, lowerStack: 0, seatTube: 483, topTubeDrop: 0,
+  rimFront: rim, rimRear: rim, tireFront: tire, tireRear: tire,
+});
+const LATER: readonly Omit<Model, 'name'>[] = [
+  { ...STRIDA, bike: 'Strida LT, 5 QR+, EVO 16″', size: '', paint: '#d8352f', base: strida(305, 40) },
+  { ...STRIDA, bike: 'Strida SX, EVO 18″', size: '', paint: '#3f8f4f', base: strida(355, 32) },
+];
+
 export const MODELS: readonly Model[] = [
   ...FIRST.map((m) => ({ ...m, name: `${m.bike} ${m.size}`.trim(), note: '' })),
   ...CHARTS.flatMap((c, n) => c.sizes.map((size, i) => ({
     bike: c.bike, size, name: c.sizes.length > 1 ? `${c.bike} ${size}` : c.bike, note: c.note ?? '', paint: PAINTS[n % PAINTS.length]!,
-    ...(c.tall && { tall: c.tall[i]!.split('-').map(Number) as [number, number] }), base: toBase(c, i),
+    ...(c.tall && { tall: c.tall[i]!.split('-').map(Number) as [number, number] }), ...(c.cockpit && { cockpit: c.cockpit }), base: toBase(c, i),
   }))),
+  ...LATER.map((m) => ({ ...m, name: `${m.bike} ${m.size}`.trim() })),
 ];
 /** Index of the first model with exactly this geometry, or -1. */
 export const modelIndex = (b: Base) => MODELS.findIndex((m) => BASE_KEYS.every((k) => m.base[k] === b[k]));

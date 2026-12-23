@@ -38,6 +38,28 @@ export function photos(): { photo: Photos; loaded: Promise<unknown> } {
   return { photo, loaded };
 }
 
+/** 0 in summer, 1 in winter. */
+const snow = { value: 0 };
+/** Winter covers what faces the sky; `hold`: how much of it the surface keeps, 0 for what comes in from elsewhere and only shares the shader. */
+export function frosty<M extends THREE.MeshStandardMaterial>(mat: M, hold: number): M {
+  const before = mat.onBeforeCompile, key = `${before} snow`;
+  mat.onBeforeCompile = (s, renderer) => {
+    before.call(mat, s, renderer);
+    Object.assign(s.uniforms, { snow, hold: { value: hold } });
+    s.fragmentShader = s.fragmentShader.replace('void main() {', 'uniform float snow, hold;\nvoid main() {')
+      .replace('#include <clearcoat_normal_fragment_begin>', `#include <clearcoat_normal_fragment_begin>
+ if (snow > 0.0) {
+  float up = dot(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), drift = 0.5 + 0.25 * sin(vMapUv.x * 1.9 + sin(vMapUv.y * 1.3) * 2.0) + 0.25 * sin(vMapUv.y * 2.3 + sin(vMapUv.x * 0.7) * 3.0);
+  float cover = snow * hold * smoothstep(0.2, 0.65, up) * mix(1.0, 0.9, drift) ${mat.userData.trod ? '* (1.0 - 0.4 * smoothstep(0.2, 0.6, vTrod))' : ''};
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.62, 0.7, 0.8), vec3(0.8, 0.84, 0.88), drift), cover);
+  roughnessFactor = mix(roughnessFactor, 0.85, cover);
+  normal = normalize(mix(normal, nonPerturbedNormal, 0.55 * cover));
+ }`);
+  };
+  mat.customProgramCacheKey = () => key + (mat.userData.trod ? ' trod' : '');
+  return mat;
+}
+
 /** Towards the sun: from the right and a little ahead, so that shadows fall across the track. */
 export const SUN = new THREE.Vector3(0.3, 0.95, 0.72).normalize();
 const X0 = -60, X1 = 780, ROAD_END = PARK.x0 + 4, ROAD = 3.9, PATH = 0.62, CHUNK = 17, TAU = Math.PI * 2;
@@ -222,9 +244,10 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   const HOW = [undefined, 'near', 'far', 'low'];
   const swap = (s: { uniforms: Record<string, THREE.IUniform>; vertexShader: string }, how?: Swap) => { // one shader for all of them: each shader costs the first visit a tenth of a second
     s.uniforms.how = { value: HOW.indexOf(how) };
-    s.vertexShader = s.vertexShader.replace('void main() {', 'uniform int how; attribute vec2 root;\nvoid main() { float away = length((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz - cameraPosition.xz);')
+    s.uniforms.snow = snow;
+    s.vertexShader = s.vertexShader.replace('void main() {', 'uniform int how; uniform float snow; attribute vec2 root;\nvoid main() { float away = length((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz - cameraPosition.xz);')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
- if (how == 3) transformed *= smoothstep(${LOW}.0, ${LOW - 30}.0, away);
+ if (how == 3) transformed *= (1.0 - 0.35 * snow) * smoothstep(${LOW}.0, ${LOW - 30}.0, away);
  else if (how > 0) { float grown = smoothstep(root.y * 0.7, root.y * 0.7 + 0.3, (${NEAR}.0 - away) / 11.0); transformed = mix(vec3(0.0, root.x, 0.0), transformed, how == 1 ? grown : 1.0 - grown); }`);
   };
   /** Strip from z0 to z1 along the course, `up` metres above it; one texture tile is `tile` metres. */
@@ -254,7 +277,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   }
   land.setAttribute('color', new THREE.BufferAttribute(tint, 3));
   land.computeVertexNormals();
-  const floor = new THREE.Mesh(land, flat({ vertexColors: true, map: photo.needles, normalMap: photo.needlesRelief }));
+  const floor = new THREE.Mesh(land, frosty(flat({ vertexColors: true, map: photo.needles, normalMap: photo.needlesRelief }), 1));
   floor.receiveShadow = true;
   scene.add(floor);
 
@@ -281,6 +304,8 @@ export function forest(scene: THREE.Scene, photo: Photos) {
       .replace('#include <map_fragment>', 'diffuseColor *= mix(texture2D(map, vMapUv), texture2D(earth, vMapUv), vTrod);')
       .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replaceAll('texture2D( normalMap, vNormalMapUv )', 'mix(texture2D(normalMap, vNormalMapUv), texture2D(earthRelief, vNormalMapUv), vTrod)'));
   };
+  gravelly.userData.trod = true;
+  frosty(gravelly, 0.92);
   const way = new THREE.Mesh(track, gravelly);
   way.receiveShadow = true;
   way.renderOrder = -1;
@@ -302,20 +327,22 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   strip(-7.5, 7.5, 0.012, far, [90, 15], X0, PARK.x0 - 8);
 
   // plants, in stretches of road so that those behind the camera are skipped
-  const leaf = (map: THREE.Texture, how?: Swap) => {
+  const leaf = (map: THREE.Texture, hold: number, how?: Swap) => {
     const m = flat({ map, vertexColors: true, alphaTest: 0.35, side: THREE.DoubleSide });
     m.alphaToCoverage = true;
     m.onBeforeCompile = (s) => { clear(s); swap(s, how); s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')) // lit by its own normals from both sides
       .replace('#include <map_fragment>', '#include <map_fragment>\n vec2 px = fwidth(vMapUv) * vec2(textureSize(map, 0)); diffuseColor.a *= 1.0 + 0.45 * max(0.0, log2(max(px.x, px.y)));')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.directDiffuse *= 1.0 + 0.7 * pow(max(0.0, dot(normalize(-vViewPosition), directionalLights[0].direction)), 3.0);'); }; // needles and blades glow against the sun; // small mipmaps lose alpha: far crowns stay dense
-    return m;
+    return frosty(m, hold);
   };
   const wood = flat({ vertexColors: true, map: photo.bark, normalMap: photo.barkRelief });
   wood.onBeforeCompile = clear;
-  const stone = flat({ vertexColors: true, map: white, normalMap: photo.earthRelief, normalScale: new THREE.Vector2(1.5, 1.5) }), blade = leaf(photo.grass, 'low'), lace = leaf(photo.fern, 'low');
+  frosty(wood, 0.9);
+  const stone = flat({ vertexColors: true, map: white, normalMap: photo.earthRelief, normalScale: new THREE.Vector2(1.5, 1.5) }), blade = leaf(photo.grass, 0.6, 'low'), lace = leaf(photo.fern, 0.8, 'low');
   stone.onBeforeCompile = clear;
+  frosty(stone, 1);
   const DEEP = 17; // trees further aside are never seen close
-  const trees = ([['near', true], ['far', false], [undefined, false]] as const).map(([how, near]) => ({ how, near, fir: spruce(near), tall: pine(near), needle: leaf(photo.branch, how) }));
+  const trees = ([['near', true], ['far', false], [undefined, false]] as const).map(([how, near]) => ({ how, near, fir: spruce(near), tall: pine(near), needle: leaf(photo.branch, 0.62, how) }));
   type Look = { kind: Kind; how?: Swap; deep?: boolean; parts: [THREE.BufferGeometry, THREE.Material][]; from: THREE.Color; to: THREE.Color };
   const tones = (...[a, b]: [[number, number, number], [number, number, number]]) => ({ from: new THREE.Color(...a), to: new THREE.Color(...b) }); // tints of the photographs
   const looks: Look[] = [
@@ -354,16 +381,33 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   }
 
   // the sky travels with the camera
-  const heaven = { map: { value: photo.sky }, haze: { value: new THREE.Color() }, tint: { value: new THREE.Color() } };
+  const heaven = { map: { value: photo.sky }, haze: { value: new THREE.Color() }, tint: { value: new THREE.Color() }, gloom: { value: 0 } };
   const dome = new THREE.Mesh(new THREE.SphereGeometry(185, 48, 24, 0, TAU, 0, (264 / 512) * Math.PI), new THREE.ShaderMaterial({
     uniforms: heaven, depthWrite: false, side: THREE.BackSide,
     vertexShader: 'varying vec2 vUv; varying float up; void main() { vUv = uv; up = normal.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: 'uniform sampler2D map; uniform vec3 haze, tint; varying vec2 vUv; varying float up; void main() { vec3 c = texture2D(map, vUv).rgb; gl_FragColor = vec4(mix(haze, c * tint, smoothstep(0.0, 0.15, abs(up))), 1.0); }',
+    fragmentShader: 'uniform sampler2D map; uniform vec3 haze, tint; uniform float gloom; varying vec2 vUv; varying float up; void main() { vec3 c = texture2D(map, vUv).rgb; gl_FragColor = vec4(mix(haze, c * tint, smoothstep(0.0, 0.15, abs(up)) * (1.0 - gloom)), 1.0); }',
   }));
   dome.rotation.y = -1.77; // the sun of the photograph stands where SUN is
   dome.renderOrder = 2; // behind everything, so only its free pixels are painted
   scene.add(dome);
   const fog = (scene.fog = new THREE.Fog(0xffffff, 28, 170)), below = (scene.background = new THREE.Color());
+
+  // falling snow: a box of flakes that travels with the camera, while each flake keeps its place in the world
+  const BOX = [26, 12, 26] as const, seeds = new Float32Array(9000 * 3).map(() => r()), sky3 = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(seeds, 3)), fall = { t: { value: 0 }, eye: { value: new THREE.Vector3() }, tall: { value: 800 }, hue: { value: new THREE.Color() } };
+  const flakes = new THREE.Points(sky3, new THREE.ShaderMaterial({
+    uniforms: fall, transparent: true, depthWrite: false,
+    vertexShader: `uniform float t, tall; uniform vec3 eye; varying float seen; void main() {
+ vec3 box = vec3(${BOX.map((n) => n.toFixed(1)).join()}), own = fract(position.zxy * 7.31), p = position * box + vec3(0.7, -1.3 - own.x * 0.9, 0.35) * t + 0.25 * sin(t * (0.8 + own) + own.yzx * 6.28);
+ p = eye + mod(p - eye, box) - box * 0.5;
+ vec4 v = viewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * v;
+ float wide = (0.016 + 0.02 * own.y) * projectionMatrix[1][1] * tall / -v.z;
+ gl_PointSize = clamp(wide, 1.5, 14.0); seen = min(1.0, wide / 1.5) * smoothstep(0.6, 1.6, -v.z) * smoothstep(13.0, 9.0, -v.z);
+}`,
+    fragmentShader: 'uniform vec3 hue; varying float seen; void main() { gl_FragColor = vec4(hue, 0.85 * seen * smoothstep(0.5, 0.15, length(gl_PointCoord - 0.5))); }',
+  }));
+  flakes.frustumCulled = flakes.visible = false;
+  flakes.renderOrder = 4;
+  scene.add(flakes);
 
   // what the bike and the crowns reflect: sky above, the wood around, ground below, brighter towards the sun
   const around = new THREE.Scene(), ball = new THREE.Mesh(new THREE.SphereGeometry(10, 48, 32), new THREE.MeshBasicMaterial({ side: THREE.BackSide, vertexColors: true })), v = new THREE.Vector3();
@@ -371,12 +415,17 @@ export function forest(scene: THREE.Scene, photo: Photos) {
 
   return {
     strip, clear, around, dirt: gravelly, open, plants: all,
-    /** Clear day in the light theme, dusk in the dark one. */
-    air(dark: boolean) {
-      const haze = new THREE.Color(dark ? '#26343f' : '#cfdcdf'), top = new THREE.Color(dark ? '#0b1420' : '#6fa3cf');
+    /** Clear day in the light theme, dusk in the dark one; in winter it snows from a grey sky. */
+    air(dark: boolean, winter: boolean) {
+      snow.value = Number(winter);
+      flakes.visible = winter;
+      fall.hue.value.set(dark ? '#9fb0c8' : '#ffffff').multiplyScalar(dark ? 0.7 : 1.3);
+      heaven.gloom.value = winter ? 0.8 : 0;
+      [fog.near, fog.far] = winter ? [16, 135] : [28, 170];
+      const haze = new THREE.Color(dark ? '#26343f' : winter ? '#cdd6de' : '#cfdcdf'), top = new THREE.Color(dark ? '#0b1420' : winter ? '#b4c2d0' : '#6fa3cf');
       for (const c of [fog.color, below, heaven.haze.value]) c.copy(haze).multiplyScalar(dark ? 1.1 : 1.15);
       heaven.tint.value.set(dark ? '#4a5160' : '#ffffff').multiplyScalar(dark ? 1 : 1.7);
-      const wood = new THREE.Color(dark ? '#16242a' : '#2c3d24'), soil = new THREE.Color(dark ? '#1a2024' : '#5d5440'), glow = new THREE.Color(dark ? '#6f8fc0' : '#ffe2b0');
+      const wood = new THREE.Color(dark ? '#16242a' : '#2c3d24'), soil = new THREE.Color(winter ? (dark ? '#3a4654' : '#b9c4d0') : dark ? '#1a2024' : '#5d5440'), glow = new THREE.Color(dark ? '#6f8fc0' : winter ? '#e8ecf0' : '#ffe2b0');
       shade(ball.geometry, () => 1);
       const q = ball.geometry.attributes.position!, b = ball.geometry.attributes.color!;
       for (let i = 0; i < q.count; i++) {
@@ -387,8 +436,11 @@ export function forest(scene: THREE.Scene, photo: Photos) {
       }
       b.needsUpdate = true;
     },
-    follow(camera: THREE.Camera, x: number, y: number, z: number) {
+    follow(camera: THREE.Camera, x: number, y: number, z: number, tall: number) {
       dome.position.copy(camera.position);
+      fall.t.value = (performance.now() / 1000) % 3600;
+      fall.eye.value.copy(camera.position);
+      fall.tall.value = tall / 2;
       for (const s of swaps) s.m.visible = Math.max(s.x - camera.position.x, camera.position.x - s.x - CHUNK) < s.to;
       camera.updateMatrixWorld();
       rider.value.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);

@@ -2,17 +2,17 @@
 import * as THREE from 'three';
 import type { Rider } from './fit';
 import { derived, points, type Base } from './geometry';
-import type { Cockpit } from './model3d';
+import { crankOut, type Cockpit } from './model3d';
 import { cssColor, Geos, makeMats, tapeMat } from './scene3d';
 import { revive, weld, type Job, type Piece } from './assemble';
 import { unpack } from './body';
 import { camp } from './camp';
 import { label, pick, slim, tallFor } from './crowd';
 import { Figure } from './figure';
-import { SUN, forest, photos, white } from './forest';
+import { SUN, forest, frosty, photos, white } from './forest';
 import { makeLens } from './lens';
 import { limp, stiff, tumble, type Heap } from './fall';
-import { FLOOR, LANES, PARK, SOLID, cruise, enter, fend, lap, other, relief, roam, stance, surface, type Crash, type Jump, type Other } from './park';
+import { FLOOR, LANES, PARK, SOLID, cruise, enter, fend, lap, meet, other, relief, remount, roam, stance, surface, type Crash, type Jump, type Other } from './park';
 import figure from './textures/rider.bin?url';
 import { DROP, END, GATES, LINE, RAMP, TOP, braking, bump, climbLimit, flipTime, guide, height, middle, narrow, pose, press, spec, start, step, stopping, TRUNK, turnRadius, type Keys, type Spec, type State } from './physics';
 
@@ -27,7 +27,8 @@ const PARK_PANEL = `<div class="ride-park" hidden><table><thead><tr><td></td><th
   <div class="ride-notes"><h2>Управление</h2><p>Вверх — крутить, вниз — тормоз, влево и вправо — поворот. Отпустите стрелки перед рампой, и райдер сам выедет на её середину. R — обратно к воротам.</p></div>
   <div class="ride-notes"><h2>Трюки в полёте</h2><p>Вниз — сальто назад, вверх — сальто вперёд, влево и вправо — оборот на 360°, пробел — руки в стороны. Нажимайте уже в воздухе и держите почти весь оборот: отпустите, и райдер докрутит сам. Не докрутили или не вернули руки на руль — падение. Два трюка в одном прыжке стоят вдвое дороже.</p></div>
   <div class="ride-notes"><h2>Что это за числа</h2><p>Длина — от края рампы до касания, высота — от земли под велосипедом до середины между колёсами в верхней точке. Полёт считается по скорости и углу вылета, без сопротивления воздуха.</p></div></div>`;
-const PANEL = `<div class="ride-course"><div class="ride-boost"><span id="boost-label">Разница</span><div class="seg" role="group" aria-labelledby="boost-label"><button type="button" value="1" aria-pressed="false">Как есть</button><button type="button" value="1.8" aria-pressed="true">Усилена</button></div></div>
+const PANEL = `<div class="ride-boost ride-season"><span id="season-label">Сезон</span><div class="seg" role="group" aria-labelledby="season-label"><button type="button" value="summer" aria-pressed="true">Лето</button><button type="button" value="winter" aria-pressed="false">Зима</button></div></div>
+  <div class="ride-course"><div class="ride-boost"><span id="boost-label">Разница</span><div class="seg" role="group" aria-labelledby="boost-label"><button type="button" value="1" aria-pressed="false">Как есть</button><button type="button" value="1.8" aria-pressed="true">Усилена</button></div></div>
   <div class="ride-result" aria-live="polite" hidden></div>
   <table><thead><tr><td></td><th scope="col"><i></i><span data-v="a-name"></span></th><th scope="col"><i></i><button type="button" class="rival" popovertarget="picker" title="Выбрать призрака" data-v="b-name"></button></th></tr></thead>
     <tbody class="ride-now">${part('Сейчас', [['Скорость, км/ч', 'speed'], ['Вес на переднем', 'front']])}</tbody>
@@ -115,17 +116,18 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     return mat;
   });
 
+  let winter = false;
   function theme() {
     const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-    world.air(dark);
+    world.air(dark, winter);
     base.lamps(dark);
     stopLine.color.set(cssColor('--hot', '#e8430a'));
-    sun.color.set(dark ? '#a9c4ea' : '#ffe3b8');
-    sun.intensity = dark ? 2.6 : 5.5;
+    sun.color.set(dark ? '#a9c4ea' : winter ? '#fff0dc' : '#ffe3b8');
+    sun.intensity = winter ? (dark ? 1.5 : 2.6) : dark ? 2.6 : 5.5; // clouds, and the snow throws light back
     lens.beam.copy(sun.color).multiplyScalar(dark ? 0.016 : 0.013);
     scene.environment?.dispose();
     scene.environment = light.fromScene(world.around).texture;
-    scene.environmentIntensity = dark ? 11 : 1.9;
+    scene.environmentIntensity = winter ? (dark ? 5 : 1.15) : dark ? 11 : 1.9;
     if (me) gates();
   }
 
@@ -143,13 +145,13 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
 
   const smooth = { bumpMap: weave, bumpScale: 0, sheen: 1e-4 }; // skin and shoes: nothing to see, but one shader for the whole rider
 
-  const coat = new THREE.MeshStandardMaterial({ map: white, vertexColors: true, roughness: 0.5, metalness: 0.15, side: THREE.DoubleSide, shadowSide: THREE.BackSide }); // the same shader as the camp
+  const coat = frosty(new THREE.MeshStandardMaterial({ map: white, vertexColors: true, roughness: 0.5, metalness: 0.15, side: THREE.DoubleSide, shadowSide: THREE.BackSide }), 0); // the same shader as the camp
   /** The site's 3D model, regrouped so that wheels, cranks and bar can move. */
   class Ride {
     root = new THREE.Group();
     private tilt = new THREE.Group();
     private roll = new THREE.Group();
-    private turn: THREE.Object3D;
+    private turn: THREE.Object3D[];
     private crank: THREE.Object3D;
     private pedals: THREE.Object3D[] = [];
     private front: THREE.Object3D[] = [];
@@ -198,7 +200,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
         this.textures.push(tape.bumpMap!);
         return tape;
       });
-      this.turn = bike.getObjectByName('turn')!;
+      this.turn = bike.getObjectsByProperty('name', 'turn'); // the bar and, on a long cargo bike, the fork
       this.crank = bike.getObjectByName('crank')!;
       const all = (name: string) => bike.getObjectsByProperty('name', name);
       this.pedals = all('pedal'); this.front = all('front'); this.rear = all('rear');
@@ -212,7 +214,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
       };
       this.accent = tone('--frame');
       if (!ghost) this.accent.color.set(model.paint);
-      this.figure = new Figure(guest ? lightBody : form, pose(base, person, model.cockpit), person.height, p.htTop, this.axis, 107 + Math.max(0, base.tireRear / 2 - 21), { skin: tone('--skin', 0.55, { sheen: 0.6, sheenRoughness: 0.5, sheenColor: 0xc4573a }), top: tone('--jersey', 0.8, knit), shorts: tone('--shorts', 0.6, { ...knit, sheenColor: 0x5a6070 }), shoe: tone('--shoe', 0.4), hair: tone('--hair', 1), lens: tone('--shoe', 0.08), accent: this.accent });
+      this.figure = new Figure(guest ? lightBody : form, pose(base, person, model.cockpit), person.height, p.htTop, this.axis, 107 + crankOut(base), { skin: tone('--skin', 0.55, { sheen: 0.6, sheenRoughness: 0.5, sheenColor: 0xc4573a }), top: tone('--jersey', 0.8, knit), shorts: tone('--shorts', 0.6, { ...knit, sheenColor: 0x5a6070 }), shoe: tone('--shoe', 0.4), hair: tone('--hair', 1), lens: tone('--shoe', 0.08), accent: this.accent });
       this.loose.scale.setScalar(0.001);
       const inner = (this.inner = new THREE.Group()); // rear contact point at the origin, metres
       inner.scale.setScalar(0.001);
@@ -269,7 +271,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
       this.tilt.position.y = L * Math.sin(o.dip); // braking turns the bike about the front contact
       this.figure.move(o.crank, o.steer, o.lean, o.up, o.hands);
       this.roll.rotation.x = o.lean;
-      this.turn.quaternion.setFromAxisAngle(this.axis, -o.steer);
+      for (const t of this.turn) t.quaternion.setFromAxisAngle(this.axis, -o.steer);
       if (this.name) {
         this.name.position.y = 2.25 + o.up * 0.15;
         const d = Math.hypot(camera.position.x - o.x, camera.position.z - o.z);
@@ -306,6 +308,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
       this.tilt.rotation.z = this.roll.rotation.x = this.tilt.position.y = 0;
       const h = body.knots[0]!;
       this.loose.position.set(h.x, h.y, h.z);
+      if (this.name) this.name.visible = false;
       this.figure.drape(body.knots.map((k) => new THREE.Vector3(k.x - h.x, k.y - h.y, k.z - h.z).multiplyScalar(1000)));
     }
     /** Back on the bike. */
@@ -337,20 +340,18 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
   let frameId = 0, wanted = false, started = false, prepared = false, ready = false;
 
   // ---------- the park ----------
-  type Guest = { bike: Ride; at: Other; body: { x: number; z: number; r: number; soft: boolean } };
+  type Guest = { bike: Ride; at: Other };
   const crowd: Guest[] = [];
-  let jumped: Jump | undefined, best: Jump | undefined, since = 9; // seconds since the last landing
+  let jumped: Jump | undefined, best: Jump | undefined, since = 9, struck = ''; // seconds since the last landing; whom you ran into
   let carried = { left: false, right: false, up: false, down: false }; // keys held since before the take-off: they are riding, not a trick
   const others: Other[] = [];
-  const things: { x: number; z: number; r: number; soft?: boolean }[] = [...SOLID];
   const JERSEYS = ['#d8352f', '#e0a020', '#2b5fd9', '#3f8f4f', '#f0ede4', '#7a4fc9', '#148a8a'];
   function gather(i: number, piece: Piece) {
     const m = who[i]!, on = CROWD[i]!, k = i - CROWD.indexOf(on), bike = new Ride(m, piece, false, { height: tallFor(m), jersey: JERSEYS[i]! });
-    const at = other(bike.spec.L, on, ((k + 0.4 * on) * lap(LANES[on]!)) / CROWD.filter((n) => n === on).length, 9.4 + (i % 4) * 0.2), body = { x: 0, z: 0, r: 0.75, soft: true };
+    const at = other(bike.spec.L, on, ((k + 0.4 * on) * lap(LANES[on]!)) / CROWD.filter((n) => n === on).length, 9.4 + (i % 4) * 0.2);
     bike.state = at.o;
     bike.free = true;
-    things.push(body);
-    crowd.push({ bike, at, body });
+    crowd.push({ bike, at });
     others.push(at);
     return bike;
   }
@@ -426,7 +427,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
       size('far', (j) => `${num(j.far, 1)} м`);
       size('time', (j) => `${num(j.time, 1)} с`);
       size('high', (j) => `${num(j.high, 1)} м`);
-      return set('stage', `${num(Math.abs(me.state.v) * 3.6)} км/ч. ${me.wreck ? 'Падение. Сейчас встанем' : me.state.air > 0.25 ? 'Полёт' : since < 3 && jumped ? `${jumped.trick || 'Прыжок'}, ${num(jumped.far, 1)} м: ${num(jumped.points)} очков` : 'Разгонитесь и заезжайте на рампу'}`);
+      return set('stage', `${num(Math.abs(me.state.v) * 3.6)} км/ч. ${me.wreck ? `${struck ? `Столкновение: ${struck}` : 'Падение'}. Сейчас встанем` : me.state.air > 0.25 ? 'Полёт' : since < 3 && jumped ? `${jumped.trick || 'Прыжок'}, ${num(jumped.far, 1)} м: ${num(jumped.points)} очков` : 'Разгонитесь и заезжайте на рампу'}`);
     }
     for (const [k, r] of [['a', me], ['b', ghost]] as const) {
       const o = r.state;
@@ -472,38 +473,53 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
 
   // ---------- loop ----------
   let last = 0, acc = 0, asked = 0, look = 0, side = 0, lift = 0, tick = 0, slow = 0;
+  /** One step of a fall; returns the hip of the rider. */
+  function lies(w: NonNullable<Ride['wreck']>) {
+    tumble(w.bike, surface);
+    tumble(w.body, surface);
+    w.time += DT;
+    return w.body.knots[0]!;
+  }
   function advance(dt: number) {
     acc = Math.min(acc + dt, 0.1);
     for (; acc >= DT; acc -= DT) {
       asked = press(asked, Number(keys.right) - Number(keys.left), DT);
       const k = { steer: asked, gas: Number(keys.up), brake: Number(keys.down) };
       if (me.free || me.state.x > 330) for (const g of crowd) {
-        cruise(g.at, others, me.free ? me.state : undefined, DT);
-        const o = g.at.o, c = g.at.L / 2;
-        g.body.r = me.free && Math.abs(o.mid - me.state.mid) < 1.2 ? 0.75 : 0; // over their heads is fine
-        g.body.x = o.x + c * (Math.cos(o.yaw) - Math.cos(me.state.yaw)); // middle to middle, seen from your rear wheel
-        g.body.z = o.z + c * (Math.sin(o.yaw) - Math.sin(me.state.yaw));
+        const w = g.bike.wreck;
+        if (!w) { cruise(g.at, others, me.free ? me.state : undefined, DT); continue; }
+        const hip = lies(w);
+        if (w.time < 3.2) continue;
+        g.bike.rise();
+        remount(g.at, hip.x, hip.z);
       }
       if (me.free) {
         const o = me.state, wreck = me.wreck;
         if (wreck) {
-          tumble(wreck.bike, surface);
-          tumble(wreck.body, surface);
-          const hip = wreck.body.knots[0]!;
+          const hip = lies(wreck);
           Object.assign(o, { x: hip.x, z: hip.z, mid: hip.y - 0.4 });
           lift += (o.mid - lift) * 5 * DT;
-          if ((wreck.time += DT) < 2.8) continue;
+          if (wreck.time < 2.8) continue;
           me.rise();
           o.x -= (me.spec.L / 2) * Math.cos(o.yaw);
           o.z -= (me.spec.L / 2) * Math.sin(o.yaw);
-          fend(o, things);
+          fend(o, SOLID);
           enter(o, me.spec.L);
           view.animate([{ opacity: 0.2 }, { opacity: 1 }], 350);
         }
         for (const id of ['left', 'right', 'up', 'down'] as const) carried[id] = keys[id] && (!o.air || carried[id]);
-        const on = (id: keyof typeof carried) => Number(keys[id] && !carried[id]), done = roam(o, me.spec, k, DT, { flip: on('down') - on('up'), spin: on('right') - on('left'), hands: Number(keys.trick) }), crash = done?.crash ?? fend(o, things), jump = done?.jump;
+        const on = (id: keyof typeof carried) => Number(keys[id] && !carried[id]), done = roam(o, me.spec, k, DT, { flip: on('down') - on('up'), spin: on('right') - on('left'), hands: Number(keys.trick) }), crash = done?.crash ?? fend(o, SOLID), jump = done?.jump;
         since += DT;
-        if (crash) { me.fall(crash); continue; }
+        if (crash) { struck = ''; me.fall(crash); continue; }
+        for (const g of crowd) {
+          const hit = g.bike.wreck ? undefined : meet(o, me.spec.L, g.at.o, g.at.L);
+          if (!hit || hit === 'touch') continue;
+          struck = g.bike.model.name;
+          me.fall(hit.a);
+          g.bike.fall(hit.b);
+          break;
+        }
+        if (me.wreck) continue;
         if (jump && jump.time > 0.3) { jumped = jump; since = 0; if (!best || jump.points > best.points) best = jump; }
         look += (me.state.yaw - look) * 2.6 * DT;
         lift += (me.state.mid - lift) * 5 * DT;
@@ -536,7 +552,8 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     camera.position.set(cx, Math.max(lift + 2.5, surface(cx, cz) + 1.2), cz);
     camera.lookAt(x + c * 3, (lift + o.mid) / 2 + 0.95, z + n * 3);
     shine(sun.target.position.set(x + c * 14, FLOOR + relief(o.x, o.z), z + n * 14), (2 * AROUND) / WIDE, (4 * AROUND) / WIDE);
-    world.follow(camera, x, o.mid + 0.9, z);
+    world.follow(camera, x, o.mid + 0.9, z, renderer.domElement.height);
+    base.burn(performance.now() / 1000);
     lens.render();
   }
   function draw() {
@@ -553,7 +570,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     camera.lookAt(o.x + 0.5 + Math.cos(look) * ahead, height(o.x + 0.5 + ahead) + 1 - side * 0.2, o.z + Math.sin(look) * ahead);
     const spot = sun.target.position.set(o.x + 16, height(o.x + 16), 0);
     shine(spot, TEXEL, TEXEL);
-    world.follow(camera, o.x + 0.5, y + 0.9, o.z);
+    world.follow(camera, o.x + 0.5, y + 0.9, o.z, renderer.domElement.height);
     lens.render();
   }
   function frame(t: number) {
@@ -590,9 +607,14 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
   }
   again.addEventListener('click', () => { again.blur(); restart(); }); // or the space bar of a trick would press it
   hop.addEventListener('click', () => { hop.blur(); if (me.free) { me.free = false; restart(); } else arrive(false); });
-  for (const b of panel.querySelectorAll<HTMLButtonElement>('.ride-boost button')) b.addEventListener('click', () => {
+  for (const b of panel.querySelectorAll<HTMLButtonElement>('.ride-season button')) b.addEventListener('click', () => {
+    winter = b.value === 'winter';
+    for (const x of panel.querySelectorAll('.ride-season button')) x.setAttribute('aria-pressed', String(x === b));
+    theme();
+  });
+  for (const b of panel.querySelectorAll<HTMLButtonElement>('.ride-course .ride-boost button')) b.addEventListener('click', () => {
     boost = Number(b.value);
-    for (const x of panel.querySelectorAll<HTMLButtonElement>('.ride-boost button')) x.setAttribute('aria-pressed', String(x === b));
+    for (const x of panel.querySelectorAll('.ride-course .ride-boost button')) x.setAttribute('aria-pressed', String(x === b));
     for (const r of [me, ghost]) r.spec = spec(r.model.base, boost, rider, r.model.cockpit);
     restart();
   });

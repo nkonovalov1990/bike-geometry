@@ -39,7 +39,7 @@ export function spec(base: Base, boost: number, rider: Rider, cockpit?: Cockpit)
   // odd frames and riders of the constructor must stay rideable
   const b = clamp((cg('x') - p.rearAxle.x) / 1000, 0.15 * L, 0.85 * L), h = Math.max(0.5, (cg('y') - p.groundY) / 1000);
   const w = far(L, usual.wheelbase / 1000, 0.7, 2.4), lambda = far(rad(90 - base.headAngle), rad(90 - DEFAULTS.headAngle), 0.05, 0.6), wheel = (r: number) => ({ r: r / 1000, m: 2, xx: 0.8 * (r / 1000) ** 2, yy: 1.6 * (r / 1000) ** 2 });
-  const fork = mix(p.htTop, p.frontAxle, 0.35);
+  const fork = mix(p.steerTop, p.frontAxle, 0.35);
   const bike = matrices({
     w, c: far(d.trail / 1000, usual.trail / 1000, 0, 0.25), lambda, rear: wheel(p.rearRadius), front: wheel(p.frontRadius),
     body: { x: (b / L) * w, h, m: M - 8, xx: 9.2, xz: 2.4, zz: 2.8 }, fork: { x: w - (p.frontAxle.x - fork.x) / 1000, h: (fork.y - p.groundY) / 1000, m: 4, xx: 0.059, xz: -0.0076, zz: 0.0071 },
@@ -120,7 +120,7 @@ export function step(o: State, s: Spec, keys: Keys, dt: number, ramp?: number): 
   const free = ramp !== undefined, slope = ramp ?? Math.atan(grade(o.x) * Math.cos(o.yaw)), pull = M * G * Math.sin(slope);
   // the rider pushes as hard as the hill needs plus a margin to accelerate, up to their power
   // a wheel in the air makes the rider push less, which costs speed, and lean over the bar
-  const ease = clamp(1 - (o.lift - 0.06) / 0.2), forward = 0.2 * clamp((o.lift - 0.03) / 0.12);
+  const ease = clamp(1 - (o.lift - 0.06) / 0.2), forward = 0.2 * clamp((o.lift - 0.03) / 0.12) + 0.3 * clamp((0.37 - s.b) / 0.1) * clamp(Math.tan(slope) / 0.25); // the last part: who sits right above the rear wheel climbs out of the saddle, chest over the bar
   const pace = 1 - narrow(o.x) * clamp((o.v - 6) * 2); // no faster than 23 km/h between the trees
   const force = keys.gas * pace * ease * Math.min((free ? 1350 : POWER) / Math.max(o.v, 0.8), free ? Math.min(320, Math.max(200, pull + 60)) : Math.max(0, pull) + 20 + (45 + 110 * clamp(1 - o.v / 5)) * clamp(1 - grade(o.x) / 0.15));
   const drag = Math.abs(o.v) > 0.02 ? ROLL + DRAG * o.v ** 2 + keys.brake * braking(s) * M + (o.v < 0 ? 90 : 0) : 0; // rolling back, a foot drags on the ground

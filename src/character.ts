@@ -20,12 +20,12 @@ const fmt = (n: number, d = 0) => n.toLocaleString('en-US', { maximumFractionDig
 export function metrics(b: Base): Metric[] {
   const d = derived(b);
   const flop = d.trail * Math.sin(rad(b.headAngle)) * Math.cos(rad(b.headAngle));
-  const sr = b.stack / b.reach;
+  const sr = b.reach > 0 ? b.stack / b.reach : Infinity; // the bar is above the bottom bracket: as upright as it gets
   const bal = b.chainstay / d.frontCenter; // rear-centre over front-centre: weight on the rear wheel reads left
   return [
     { key: 'trail', field: 'trail', title: 'Steering', min: 40, max: 140, left: 'Быстрый, острый', right: 'Спокойный, держит курс', value: d.trail, shown: `trail ${fmt(d.trail)} · flop ${fmt(flop, 1)}`, why: 'Trail и flop: чем больше, тем сильнее руль сам возвращается прямо и тем ленивее входит в поворот.' },
     { key: 'wheelbase', field: 'wheelbase', title: 'Stability', min: 950, max: 1300, left: 'Вёрткий', right: 'Устойчивый на скорости', value: d.wheelbase, shown: `wheelbase ${fmt(d.wheelbase)}`, why: 'Длинная база гасит раскачку и держит на скорости, короткая — легче крутится на месте.' },
-    { key: 'stackReach', field: 'stack', title: 'Position', min: 1.25, max: 1.85, left: 'Агрессивная, низкая', right: 'Прямая, комфортная', value: sr, shown: `stack/reach ${fmt(sr, 2)}`, why: 'Stack ÷ Reach: низкое значение — длинная и низкая посадка, высокое — короткая и прямая.' },
+    { key: 'stackReach', field: 'stack', title: 'Position', min: 1.25, max: 1.85, left: 'Агрессивная, низкая', right: 'Прямая, комфортная', value: sr, shown: b.reach > 0 ? `stack/reach ${fmt(sr, 2)}` : `reach ${fmt(b.reach)}`, why: 'Stack ÷ Reach: низкое значение — длинная и низкая посадка, высокое — короткая и прямая.' },
     { key: 'balance', field: 'frontCenter', title: 'Weight balance', min: 0.5, max: 0.77, left: 'Больше веса на зад', right: 'Больше веса на перёд', value: bal, shown: `chainstay / front center ${fmt(bal, 2)}`, why: 'Вес сзади — перёд легко поднять, но в поворотах переднее колесо надо догружать. Вес спереди — руль цепкий, перёд прижат.' },
     { key: 'chainstay', field: 'chainstay', title: 'Rear end', min: 395, max: 465, left: 'Игривый', right: 'Цепкий в подъём', value: b.chainstay, shown: `chainstay ${fmt(b.chainstay)}`, why: 'Короткие перья — легко поднять перёд и развернуть зад; длинные — тяга в подъёмах и место под груз.' },
     { key: 'bbHeight', field: 'bbHeight', title: 'Cornering', min: 250, max: 350, left: 'Низкий, «в велосипеде»', right: 'Клиренс над препятствиями', value: d.bbHeight, shown: `BB height ${fmt(d.bbHeight)}`, why: 'Низкая каретка стабильнее в поворотах, высокая реже цепляет педалями камни.' },

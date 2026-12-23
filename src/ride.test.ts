@@ -1,3 +1,4 @@
+import { MODELS } from './catalog';
 import * as THREE from 'three';
 import { expect, it } from 'vitest';
 import { assemble, buffers, revive, weld } from './assemble';
@@ -35,4 +36,12 @@ it('a bike comes through to the page whole, with its moving parts', () => {
     expect(used.has('only')).toBe(kind !== 'own');
     expect([...used].every((n) => n !== undefined)).toBe(true);
   }
+});
+it('the front wheel of a long cargo bike turns about its own axis, the bar about its own', () => {
+  const base = MODELS.find((m) => m.name === 'Omnium Cargo V3 M')!.base;
+  const bike = revive(assemble({ base, person: { height: 178 }, paint: '#2b5fd9', kind: 'own' }), new Geos(), () => new THREE.MeshBasicMaterial());
+  const forks = bike.getObjectsByProperty('name', 'fork'), wheel = bike.getObjectByName('front')!;
+  expect(forks).toHaveLength(2);
+  expect(forks[1]!.position.x - forks[0]!.position.x).toBeGreaterThan(500);
+  expect(forks[1]!.getObjectById(wheel.id)).toBe(wheel);
 });

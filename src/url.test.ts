@@ -11,6 +11,11 @@ describe('url', () => {
     expect(decode(hash)).toEqual(s);
   });
 
+  it('keeps a front wheel ahead of the bar and its platform', () => {
+    const s: State = { base: { ...DEFAULTS, nose: 560.5, rack: 830 }, locks: new Set() };
+    expect(decode(encode(s))).toEqual(s);
+  });
+
   it('empty hash gives defaults without locks', () => {
     expect(decode('')).toEqual({ base: DEFAULTS, locks: new Set() });
   });

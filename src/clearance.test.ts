@@ -27,12 +27,14 @@ function gap(t: Tube, w: Wheel): number {
 
 const bikes: [string, Base][] = [['road', ROAD], ...MODELS.map((m): [string, Base] => [m.name, m.base]),
   ['Kona on 60 mm tyres', { ...MODELS[0]!.base, tireFront: 60, tireRear: 60 }],
+  ['Strida on 20 × 2.4″', { ...MODELS.at(-1)!.base, rimFront: 406, rimRear: 406, tireFront: 60, tireRear: 60 }],
   ['Krampus on 26 × 4.3″', { ...MODELS[1]!.base, rimFront: 559, rimRear: 559, tireFront: 110, tireRear: 110 }]];
 const expectClear = (b: Base) => {
   const parts = buildModel(b);
   const wheel = (id: string) => parts.find((p) => p.id === id) as Wheel;
-  const gaps = (ids: string[], w: Wheel) => Object.fromEntries(ids.map((id) => [id, +gap(parts.find((p) => p.id === id) as Tube, w).toFixed(1)]));
-  const all = { ...gaps(['chainstayR', 'chainstayL', 'seatstayR', 'seatstayL', 'seatTube'], wheel('rearWheel')), ...gaps(['forkR', 'forkL', 'downTube'], wheel('frontWheel')) };
+  const gaps = (ids: string[], w: Wheel) => Object.fromEntries(ids.filter((id) => parts.some((p) => p.id === id)).map((id) => [id, +gap(parts.find((p) => p.id === id) as Tube, w).toFixed(1)]));
+  const all = { ...gaps(['chainstayR', 'chainstayL', 'seatstayR', 'seatstayL', 'seatTube', 'rearTube', 'bottomTube'], wheel('rearWheel')), ...gaps(['forkR', 'forkL', 'downTube', 'forkTube', 'bottomTube'], wheel('frontWheel')) };
+  expect(Object.keys(all).length).toBeGreaterThan(2);
   for (const [id, g] of Object.entries(all)) expect(g, `${id} ${JSON.stringify(all)}`).toBeGreaterThan(1);
 };
 it.each(bikes)('%s: tyres clear the frame and fork', (_, b) => expectClear(b));

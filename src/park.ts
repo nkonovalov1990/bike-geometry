@@ -82,9 +82,11 @@ export function surface(x: number, z: number): number {
 }
 /** Tents and posts: round, r metres. */
 export const TENTS: readonly { x: number; z: number; hue: string }[] = [{ x: 474, z: -38, hue: '#d8352f' }, { x: 482, z: -38.5, hue: '#f0ede4' }, { x: 524, z: 38, hue: '#148a8a' }, { x: 516, z: 38.5, hue: '#e0a020' }, { x: 556, z: -37, hue: '#2b5fd9' }];
+/** Chairs around a fire, inside the inner lane where nobody rides. */
+export const COFFEE = { x: 530, z: 6.2, r: 2.5 };
 /** Trees left standing between the lines of the hill. */
 export const TREES: readonly { x: number; z: number }[] = [-52, -27, 27, 52].flatMap((z, k) => Array.from({ length: 9 }, (_, i) => ({ x: 588 + i * 9 + 2.5 * Math.sin(i * 5 + k), z: z + 2.2 * Math.sin(i * 7 + k * 2) })));
-export const SOLID: readonly { x: number; z: number; r: number; soft?: boolean }[] = [...TREES.map((t) => ({ ...t, r: 0.55 })), ...TENTS.map(({ x, z }) => ({ x, z, r: 2.6 })), { x: PARK.x0 + 3, z: 4.6, r: 0.5 }, { x: PARK.x0 + 3, z: -4.6, r: 0.5 }];
+export const SOLID: readonly { x: number; z: number; r: number }[] = [...TREES.map((t) => ({ ...t, r: 0.55 })), ...TENTS.map(({ x, z }) => ({ x, z, r: 2.6 })), COFFEE, { x: PARK.x0 + 3, z: 4.6, r: 0.5 }, { x: PARK.x0 + 3, z: -4.6, r: 0.5 }];
 
 // ---------- one bike ----------
 export type Jump = { time: number; far: number; high: number; trick: string; points: number };
@@ -141,7 +143,7 @@ function settle(o: State, L: number, dt: number) {
   o.spin *= Math.exp(-9 * dt);
   o.hands *= Math.exp(-14 * dt);
   enter(o, L);
-  const now = (o.mid - mid) / dt;
+  const most = Math.abs(o.v) * Math.sin(Math.max(Math.abs(pitch), Math.abs(o.pitch))), now = clamp((o.mid - mid) / dt, -Infinity, most); // it rises no faster than it rides up the slope: a sudden turn beside a bank moves the wheels up at once, which is no speed
   if (now < vy - 3 * G * dt && (vy > 0.6 || mid - o.mid > 0.15)) { // legs swallow gentler crests
     o.vy = vy + (pitch > 0.25 ? POP : 0);
     o.v *= Math.cos(pitch);
@@ -204,7 +206,7 @@ function deflect(o: State, nx: number, nz: number): number {
 }
 const HARD = 5.5; // m/s into something solid that throws the rider
 /** Keeps the bike out of round things and inside the park; a hard blow is a fall. */
-export function fend(o: State, things: readonly { x: number; z: number; r: number; soft?: boolean }[]): Crash | undefined {
+export function fend(o: State, things: readonly { x: number; z: number; r: number }[]): Crash | undefined {
   let crash: Crash | undefined;
   for (const t of things) {
     const dx = o.x - t.x, dz = o.z - t.z, d = Math.hypot(dx, dz) || 1e-6;
@@ -212,12 +214,34 @@ export function fend(o: State, things: readonly { x: number; z: number; r: numbe
     o.x = t.x + (dx / d) * t.r;
     o.z = t.z + (dz / d) * t.r;
     const was = { x: o.v * Math.cos(o.yaw), y: 0, z: o.v * Math.sin(o.yaw), wall: true };
-    if (deflect(o, dx / d, dz / d) > HARD && !t.soft) crash = was;
+    if (deflect(o, dx / d, dz / d) > HARD) crash = was;
   }
   if (o.x < PARK.x0) { o.x = PARK.x0; deflect(o, 1, 0); }
   if (o.x > PARK.x1) { o.x = PARK.x1; deflect(o, -1, 0); }
   if (Math.abs(o.z) > PARK.side) { const s = Math.sign(o.z); o.z = s * PARK.side; deflect(o, 0, -s); }
   return crash;
+}
+const CLASH = 4, TOUCH = 0.55; // m/s between two bikes that throws both riders; how near the hubs of two bikes come, m
+/** Two riders on the same spot: pushed apart, and on the ground if they met hard. */
+export function meet(a: State, La: number, b: State, Lb: number): { a: Crash; b: Crash } | 'touch' | undefined {
+  if (Math.abs(a.mid - b.mid) > 1.2 || Math.hypot(a.x - b.x, a.z - b.z) > La + Lb + TOUCH) return undefined; // over their heads is fine
+  let near = TOUCH, nx = 0, nz = 0;
+  for (const s of [0, 0.5, 1]) for (const t of [0, 0.5, 1]) {
+    const dx = a.x + s * La * Math.cos(a.yaw) - b.x - t * Lb * Math.cos(b.yaw), dz = a.z + s * La * Math.sin(a.yaw) - b.z - t * Lb * Math.sin(b.yaw), d = Math.hypot(dx, dz);
+    if (d < near) { near = d; nx = dx / (d || 1); nz = dz / (d || 1); }
+  }
+  if (near === TOUCH) return undefined;
+  const ax = a.v * Math.cos(a.yaw), az = a.v * Math.sin(a.yaw), bx = b.v * Math.cos(b.yaw), bz = b.v * Math.sin(b.yaw), blow = (bx - ax) * nx + (bz - az) * nz;
+  a.x += nx * (TOUCH - near); a.z += nz * (TOUCH - near);
+  if (blow > CLASH) { // equal weights: they swap a good half of the speed they met with
+    const k = blow * 0.6;
+    return { a: { x: ax + nx * k, y: Math.max(0, a.vy) + 1, z: az + nz * k, wall: false }, b: { x: bx - nx * k, y: Math.max(0, b.vy) + 1, z: bz - nz * k, wall: false } };
+  }
+  if (blow <= 0) return undefined;
+  deflect(a, nx, nz);
+  b.v *= 0.85;
+  b.lean += Math.sign(nx * Math.sin(b.yaw) - nz * Math.cos(b.yaw)) * 0.2; // a shove from the side
+  return 'touch';
 }
 /** Lean to ask for, -1 to 1: what the arrows say or, with none pressed, whatever brings the bike straight onto the ramp it is already heading for. */
 export function line(o: State, asked: number): number {
@@ -264,11 +288,23 @@ function level(o: State, dt: number) {
 }
 
 // ---------- the others ----------
-export type Other = { o: State; L: number; lane: number; at: number; pace: number; jumps: number; show?: number; fell?: number };
+export type Other = { o: State; L: number; lane: number; at: number; pace: number; jumps: number; show?: number; fell?: number; off?: { x: number; z: number } };
 export function other(L: number, laneOf: number, at: number, pace: number): Other {
   const { x, z, yaw } = lane(LANES[laneOf]!, at), o: State = { ...start(), x, z, yaw, v: 6 };
   enter(o, L);
   return { o, L, lane: laneOf, at, pace, jumps: Math.round(at) };
+}
+/** Back on the bike after a fall that ended at x, z: on the nearest piece of the lane with a run-up to the next ramp, from where they lay. */
+export function remount(p: Other, x: number, z: number) {
+  const l = LANES[p.lane]!, far = (at: number) => { const q = lane(l, at); return Math.hypot(q.x - x, q.z - z); };
+  let best = p.at;
+  for (let d = -12; d <= 12; d += 0.5) if (far(p.at + d) < far(best)) best = p.at + d;
+  const built = (at: number) => { const q = lane(l, at); return surface(q.x, q.z) - FLOOR - relief(q.x, q.z) > 0.05; };
+  for (let d = 0; d < 60 && [0, 2, 4, 6, 8].some((ahead) => built(best + ahead)); d += 0.5) best -= 0.5;
+  const whole = lap(l), q = lane(l, (p.at = ((best % whole) + whole) % whole)), far1 = Math.max(1, Math.hypot(x - q.x, z - q.z) / 3);
+  p.off = { x: (x - q.x) / far1, z: (z - q.z) / far1 };
+  Object.assign(p.o, { x: q.x + p.off.x, z: q.z + p.off.z, yaw: q.yaw, v: 1 });
+  enter(p.o, p.L);
 }
 /** One step along the lane: across the ground they are led, but speed, take-off and landing come from the ramps. */
 export function cruise(p: Other, all: readonly Other[], me: State | undefined, dt: number) {
@@ -289,11 +325,12 @@ export function cruise(p: Other, all: readonly Other[], me: State | undefined, d
   if (p.lane === 1 && ground.yaw === 0) want = Math.min(want, 7.5); // rollers
   const slope = climb(o.x, o.z, o.yaw);
   if (slope > 0.05) want = Math.min(want, 5.5);
-  const push = clamp((want - o.v) * 1.5, -5, 2.4) + G * Math.max(0, Math.sin(slope)); // they pedal against the hill, not against a ramp
-  o.v = Math.max(0.6, o.v + (push - G * Math.sin(o.pitch)) * dt);
+  const push = clamp((want - o.v) * 1.5, -5, o.v < 6 ? 4.5 : 2.4) + G * Math.max(0, Math.sin(slope)); // they pedal against the hill, not against a ramp
+  o.v = Math.max(steep(o) ? 3 : 0.6, o.v + (push - G * Math.sin(o.pitch)) * dt);
   p.at = (p.at + o.v * Math.cos(o.pitch) * dt) % whole;
   const next = lane(l, p.at);
   o.x = next.x; o.z = next.z; o.yaw = next.yaw;
+  if (p.off) { const { off } = p, k = Math.exp(-0.8 * dt); o.x += off.x *= k; o.z += off.z *= k; if (Math.hypot(off.x, off.z) < 0.02) p.off = undefined; }
   o.lean += (Math.atan((o.v ** 2 * next.bend) / G) - o.lean) * 5 * dt;
   o.steer += (Math.atan(L * next.bend) - o.steer) * 5 * dt;
   o.rolled += o.v * dt;

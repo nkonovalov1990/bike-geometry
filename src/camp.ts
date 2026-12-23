@@ -1,8 +1,8 @@
 // What stands in the bike park: earth and wooden ramps in exactly the shape the physics rides on, the gate, tents, flags and lamps. Metres; built once.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FLOOR, LANES, PARK, RAMPS, TENTS, bare, berm, length, profile, relief, skirt, type Ramp } from './park';
-import { white } from './forest';
+import { COFFEE, FLOOR, LANES, PARK, RAMPS, TENTS, bare, berm, length, profile, relief, skirt, type Ramp } from './park';
+import { frosty, white } from './forest';
 import { smooth } from './physics';
 
 type World = { dirt: THREE.Material; open: (x: number, z: number) => number };
@@ -74,7 +74,7 @@ export function camp(scene: THREE.Scene, world: World) {
     if (!r.down) boards.push(paint(sheet(1, 1, (u, v) => { const [x, y, z] = place(r, s, (u * 2 - 1) * h * 0.999); return [x, v ? y : base(x, z) - 0.05, z]; }), () => panel, (i) => [i % 2 ? r.width / 1.2 : 0, i > 1 ? r.high / 1.2 : 0])); // the face of a drop
     for (const side of [-1, 1]) boards.push(paint(sheet(n, 1, (u, v) => { const [x, y, z] = place(r, u * s, side * h * 0.999); return [x, v ? y : base(x, z) - 0.05, z]; }, (side > 0) !== !r.back), () => panel, (i) => [at(i) / 2.4, i > n ? profile(r, at(i)) / 1.2 : 0]));
   }
-  add(mergeGeometries(boards), new THREE.MeshStandardMaterial({ map: grain, vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }));
+  add(mergeGeometries(boards), frosty(new THREE.MeshStandardMaterial({ map: grain, vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }), 0.7));
 
   // ---------- the camp: one mesh, colours in its corners ----------
   const things: THREE.BufferGeometry[] = [];
@@ -88,6 +88,49 @@ export function camp(scene: THREE.Scene, world: World) {
     thing(new THREE.BoxGeometry(0.5, 0.34, 0.36), '#2c3036', x - 0.4, 0.96, z);
     thing(new THREE.CylinderGeometry(0.13, 0.13, 0.26, 12), hue, x + 0.35, 0.92, z);
   }
+  /** Folding chairs and little folding tables with mugs around a camp fire. */
+  function coffee() {
+    /** Puts a piece built around the origin, x towards the fire, on the circle at angle `a`. */
+    const seat = (a: number, far: number) => {
+      const put = (g: THREE.BufferGeometry, hue: string) => thing(g.rotateY(Math.PI - a).translate(far * Math.cos(a), 0, far * Math.sin(a)), hue, COFFEE.x, 0, COFFEE.z);
+      const pole = (p: Point, q: Point, hue: string, r = 0.011) => { const from = new THREE.Vector3(...p), to = new THREE.Vector3(...q), d = to.clone().sub(from); put(new THREE.CylinderGeometry(r, r, d.length(), 7).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())).translate((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2), hue); };
+      return { put, pole };
+    };
+    const metal = '#8d9298', cloths = ['#2f6b5e', '#c4562a', '#2d4f7c', '#b58a2a', '#6d3b52'];
+    cloths.forEach((cloth, i) => {
+      const { put, pole } = seat(0.35 + (i * Math.PI * 2) / 5, 1.75);
+      for (const z of [-0.28, 0.28]) { // two crossed legs, a back post and an arm rest on each side
+        pole([0.27, 0, z], [-0.27, 0.42, z], metal);
+        pole([-0.3, 0, z], [0.25, 0.42, z], metal);
+        pole([-0.27, 0.42, z], [-0.43, 0.86, z], metal);
+        pole([-0.33, 0.6, z], [0.2, 0.6, z], '#22252a', 0.02);
+        pole([0.2, 0.6, z], [0.25, 0.42, z], metal);
+      }
+      for (const [x, y] of [[0.25, 0.42], [-0.43, 0.86], [-0.3, 0.02], [0.27, 0.02]] as const) pole([x, y, -0.28], [x, y, 0.28], metal);
+      put(sheet(12, 6, (u, v) => { // the cloth hangs between the front bar and the top of the back
+        const t = u < 0.5 ? u * 2 : u * 2 - 1, sag = 0.05 * Math.sin(Math.PI * v) * Math.sin(Math.PI * u);
+        return u < 0.5 ? [0.25 - 0.49 * t, 0.42 - 0.1 * Math.sin((t * Math.PI) / 2) - sag, (v - 0.5) * 0.54] : [-0.24 - 0.19 * t, 0.32 + 0.54 * t - sag, (v - 0.5) * 0.54];
+      }), cloth);
+    });
+    [1, 2, 4].forEach((k, i) => {
+      const { put, pole } = seat(0.35 + ((k + 0.5) * Math.PI * 2) / 5, 1.72), high = 0.4;
+      for (let s = 0; s < 5; s++) put(new THREE.BoxGeometry(0.068, 0.012, 0.5).translate((s - 2) * 0.074, high, 0), '#b9bec4');
+      for (const z of [-0.2, 0.2]) { pole([-0.16, 0, z], [0.16, high, z], metal); pole([0.16, 0, z], [-0.16, high, z], metal); }
+      const mugs = [['#e9e4d8', -0.08, -0.13], ['#c23a2c', 0.07, 0.02], ['#2b5fa8', -0.06, 0.16]] as const;
+      for (const [hue, x, z] of mugs.slice(0, i === 1 ? 3 : 2)) {
+        put(new THREE.CylinderGeometry(0.042, 0.038, 0.09, 18).translate(x, high + 0.051, z), hue);
+        put(new THREE.TorusGeometry(0.026, 0.006, 6, 14).translate(x + 0.055, high + 0.05, z), hue);
+        put(new THREE.CylinderGeometry(0.036, 0.036, 0.002, 18).translate(x, high + 0.097, z), '#1e0d05');
+      }
+      if (i === 1) return;
+      put(new THREE.CylinderGeometry(0.055, 0.075, 0.17, 10).translate(0.02, high + 0.09, 0.17), '#3a3f46'); // the pot
+      put(new THREE.ConeGeometry(0.05, 0.05, 10).translate(0.02, high + 0.2, 0.17), '#3a3f46');
+      put(new THREE.TorusGeometry(0.05, 0.008, 6, 14).translate(0.1, high + 0.1, 0.17), '#15171a');
+    });
+    for (let i = 0; i < 11; i++) { const a = (i / 11) * Math.PI * 2, s = 0.13 + 0.03 * Math.sin(i * 5); thing(new THREE.IcosahedronGeometry(s, 1).scale(1.15, 0.75, 1).rotateY(i).translate(0.58 * Math.cos(a), 0.05, 0.58 * Math.sin(a)), i % 3 ? '#6d6a64' : '#58554f', COFFEE.x, 0, COFFEE.z); }
+    thing(new THREE.CylinderGeometry(0.5, 0.5, 0.03, 20), '#1b1816', COFFEE.x, 0.015, COFFEE.z);
+    for (let i = 0; i < 6; i++) thing(new THREE.CylinderGeometry(0.045, 0.055, 0.72, 8).rotateZ(1.05).translate(0.16, 0.2, 0).rotateY((i * Math.PI) / 3 + 0.2), i % 2 ? '#3b2616' : '#241710', COFFEE.x, 0, COFFEE.z);
+  }
   const hues = ['#d8352f', '#f0ede4', '#2b5fd9', '#e0a020', '#148a8a'], flags: [number, number][] = [[454, -9], [454, 9], [500, -7.5], [500, 7.5], [490, -34], [508, -34], [500, 34], [540, 34], [560, -20], [560, 20], [656, -9], [656, 9], [656, -31], [656, 31]];
   flags.forEach(([x, z], i) => {
     thing(new THREE.CylinderGeometry(0.025, 0.04, 4.2, 8), '#d6d8db', x, 2.1, z);
@@ -99,7 +142,8 @@ export function camp(scene: THREE.Scene, world: World) {
   for (const z of [-4.6, 4.6]) { thing(new THREE.BoxGeometry(0.36, 4.4, 0.36), '#3a2c1f', gate, 2.2, z); thing(new THREE.BoxGeometry(0.7, 0.5, 0.7), '#57534c', gate, 0.25, z); }
   thing(new THREE.BoxGeometry(0.3, 0.3, 10), '#3a2c1f', gate, 4.45, 0);
   thing(new THREE.BoxGeometry(0.1, 1.05, 6.6), '#d8450f', gate, 3.7, 0);
-  add(mergeGeometries(things), new THREE.MeshStandardMaterial({ map: white, vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }));
+  coffee();
+  add(mergeGeometries(things), frosty(new THREE.MeshStandardMaterial({ map: white, vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }), 0.95));
 
   const sign = document.createElement('canvas'), ink = sign.getContext('2d')!;
   sign.width = 1024; sign.height = 160;
@@ -109,12 +153,44 @@ export function camp(scene: THREE.Scene, world: World) {
   const print = new THREE.CanvasTexture(sign);
   print.colorSpace = THREE.SRGBColorSpace;
   print.anisotropy = 8;
-  for (const s of [-1, 1]) { const g = new THREE.PlaneGeometry(6.5, 1.015).rotateY((s * Math.PI) / 2), m = add(g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(12).fill(1), 3)), new THREE.MeshStandardMaterial({ map: print, vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }), false); m.position.set(gate + s * 0.056, FLOOR + 3.7, 0); }
+  for (const s of [-1, 1]) { const g = new THREE.PlaneGeometry(6.5, 1.015).rotateY((s * Math.PI) / 2), m = add(g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(12).fill(1), 3)), frosty(new THREE.MeshStandardMaterial({ map: print, vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }), 0), false); m.position.set(gate + s * 0.056, FLOOR + 3.7, 0); }
 
   // strings of lamps between the flag poles; they are lit at dusk
   const bulbs: THREE.BufferGeometry[] = [], bulb = new THREE.IcosahedronGeometry(0.055, 1);
   for (const [a, b] of [[4, 5], [6, 7], [0, 2], [1, 3], [10, 12], [11, 13]] as const) for (let i = 1; i < 18; i++) { const t = i / 18, [x, z] = flags[a]!, [x1, z1] = flags[b]!; bulbs.push(bulb.clone().translate(x + (x1 - x) * t, base(x, z) + (base(x1, z1) - base(x, z)) * t + 4 - 3.2 * t * (1 - t), z + (z1 - z) * t)); }
   const glow = new THREE.MeshBasicMaterial();
   add(mergeGeometries(bulbs), glow, false).receiveShadow = false;
-  return { lamps(dark: boolean) { glow.color.set('#ffd9a0').multiplyScalar(dark ? 5 : 1.1); } };
+
+  // the camp fire: soft spots of light that rise, shrink and cool, and smoke above them
+  const spot = document.createElement('canvas'), dab = spot.getContext('2d')!, fade = dab.createRadialGradient(32, 32, 0, 32, 32, 32);
+  spot.width = spot.height = 64;
+  for (const [t, a] of [[0, 1], [0.35, 0.6], [0.7, 0.15], [1, 0]] as const) fade.addColorStop(t, `rgba(255,255,255,${a})`);
+  dab.fillStyle = fade; dab.fillRect(0, 0, 64, 64);
+  const soft = new THREE.CanvasTexture(spot), y0 = base(COFFEE.x, COFFEE.z);
+  soft.colorSpace = THREE.SRGBColorSpace;
+  const puff = (light: boolean) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: soft, transparent: true, depthWrite: false, fog: false, blending: light ? THREE.AdditiveBlending : THREE.NormalBlending })); s.renderOrder = 3; scene.add(s); return s; };
+  const smoke = Array.from({ length: 7 }, () => puff(false)), halo = puff(true), flames = Array.from({ length: 22 }, () => puff(true)), hot = new THREE.Color('#ffd070'), cool = new THREE.Color('#e03a08');
+  halo.position.set(COFFEE.x, y0 + 0.45, COFFEE.z);
+  halo.material.color.set('#ff7a22');
+  return {
+    /** `t` seconds: any clock. */
+    burn(t: number) {
+      flames.forEach((s, i) => {
+        const age = (t * (0.9 + (i % 5) * 0.13) + i * 0.377) % 1, a = i * 2.4, out = 0.2 * (1 - age) * ((i % 4) / 3);
+        s.position.set(COFFEE.x + Math.cos(a) * out + 0.05 * Math.sin(t * 5 + i) * age, y0 + 0.14 + age * (0.65 + (i % 3) * 0.16), COFFEE.z + Math.sin(a) * out);
+        s.scale.set(0.42 * (1 - age * 0.8), 0.6 * (1 - age * 0.6), 1);
+        s.material.color.copy(hot).lerp(cool, age).multiplyScalar(1.6);
+        s.material.opacity = Math.min(1, age * 6) * (1 - age) * 0.75;
+      });
+      smoke.forEach((s, i) => {
+        const age = (t * 0.17 + i / 7) % 1;
+        s.position.set(COFFEE.x + age * 0.9 + 0.1 * Math.sin(t + i * 2), y0 + 0.9 + age * 3, COFFEE.z + age * 0.4);
+        s.scale.setScalar(0.35 + age * 1.5);
+        s.material.color.setScalar(0.55);
+        s.material.opacity = Math.min(1, age * 5) * (1 - age) * 0.16;
+      });
+      halo.scale.setScalar(3.4 + 0.25 * Math.sin(t * 9) + 0.15 * Math.sin(t * 23));
+    },
+    lamps(dark: boolean) { glow.color.set('#ffd9a0').multiplyScalar(dark ? 5 : 1.1); halo.material.opacity = dark ? 0.4 : 0.12; },
+  };
 }

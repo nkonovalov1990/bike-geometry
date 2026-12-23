@@ -3,7 +3,8 @@ export const DERIVED_KEYS = ['forkLength', 'trail', 'wheelbase', 'totalLength', 
 export type BaseKey = (typeof BASE_KEYS)[number];
 export type DerivedKey = (typeof DERIVED_KEYS)[number];
 export type FieldKey = BaseKey | DerivedKey;
-export type Base = Record<BaseKey, number>;
+/** `nose`: how far ahead of the bar's own axis the front wheel is steered, over a rod; `rack`: length of the platform over the front wheel. Both mm. */
+export type Base = Record<BaseKey, number> & { nose?: number; rack?: number };
 export type Pt = { x: number; y: number };
 
 // Base params the solver may change; the rest change only by direct input.
@@ -21,6 +22,7 @@ export const DEFAULTS: Base = {
 export const RIM_SIZES: readonly { bsd: number; label: string }[] = [
   { bsd: 305, label: '16″' },
   { bsd: 349, label: '16″' },
+  { bsd: 355, label: '18″' },
   { bsd: 406, label: '20″' },
   { bsd: 451, label: '20″' },
   { bsd: 507, label: '24″' },
@@ -43,6 +45,9 @@ function axisToAxle(b: Base): number {
   return (b.stack + b.forkOffset * Math.cos(a) - (b.bbDrop + frontRadius(b) - rearRadius(b))) / Math.sin(a);
 }
 
+/** A folding triangle in the manner of Strida: one long tube is head tube and fork at once, so no ordinary head tube is this long. */
+export const isTriangle = (b: Base) => b.headTube > 400 && !b.rack;
+
 export function points(b: Base) {
   const a = rad(b.headAngle);
   const s = rad(b.seatAngle);
@@ -52,22 +57,45 @@ export function points(b: Base) {
   const groundY = b.bbDrop - rr;
   const foot = along(axisToAxle(b));
   const onSeat = (d: number): Pt => ({ x: -d * Math.cos(s), y: d * Math.sin(s) });
-  const topTubeJoint = onSeat(b.seatTube - b.topTubeDrop);
+  const rearAxle = { x: -Math.sqrt(b.chainstay ** 2 - b.bbDrop ** 2), y: b.bbDrop }, tri = isTriangle(b);
+  // the tube you step over: from the seat tube to the head tube or, on a triangle, from the rear axle to the lower joint of the front tube
+  const topTubeJoint = tri ? rearAxle : onSeat(b.seatTube - b.topTubeDrop), topTubeFront = along(tri ? b.headTube : 0);
+  // with a nose the fork turns in a second, short head tube at the end of a beam, and the first one runs down to that beam
+  const nose = b.nose ?? 0, ahead = (q: Pt): Pt => ({ x: q.x + nose, y: q.y });
+  const steerTop = nose ? ahead(along(b.headTube + b.lowerStack - 45)) : along(0);
+  const htBottom = along(nose ? (b.stack - (b.reach * steerTop.y) / steerTop.x) / ((u.x * steerTop.y) / steerTop.x - u.y) : b.headTube);
+  const crown = ahead(along(b.headTube + b.lowerStack));
+  // the platform starts just ahead of the head tube
+  const rackY = crown.y + 72, rackX = b.reach + (b.stack - rackY) / Math.tan(a) + 32;
   return {
     bb: { x: 0, y: 0 },
     htTop: along(0),
-    htBottom: along(b.headTube),
-    crown: along(b.headTube + b.lowerStack),
-    frontAxle: { x: foot.x + b.forkOffset * Math.sin(a), y: b.bbDrop + fr - rr },
-    rearAxle: { x: -Math.sqrt(b.chainstay ** 2 - b.bbDrop ** 2), y: b.bbDrop },
-    axisGround: along((b.stack - groundY) / Math.sin(a)),
+    htBottom,
+    crown,
+    steerTop, // upper end of the axis the front wheel turns about
+    foot: ahead(foot), // the front axle on that axis
+    rack: [{ x: rackX, y: rackY }, { x: rackX + (b.rack ?? 0), y: rackY }] as [Pt, Pt],
+    stayJoint: tri ? topTubeJoint : onSeat(b.seatTube - (b.topTubeDrop > 250 ? 60 : b.topTubeDrop)), // of the seat stays: they do not follow a very low top tube
+    frontAxle: { x: foot.x + nose + b.forkOffset * Math.sin(a), y: b.bbDrop + fr - rr },
+    rearAxle,
+    axisGround: ahead(along((b.stack - groundY) / Math.sin(a))),
     seatTop: onSeat(b.seatTube),
     topTubeJoint, // where the top tube meets the seat tube
-    standoverTop: { x: 0, y: b.stack - (b.reach * (b.stack - topTubeJoint.y)) / (b.reach - topTubeJoint.x) }, // top tube above the BB, where the rider stands
+    topTubeFront, // and the head tube
+    elbow: { x: rearAxle.x - 46, y: rearAxle.y + 85 }, // the bend of a triangle's rear tube above the dropout
+    standoverTop: { x: 0, y: topTubeFront.y - (topTubeFront.x * (topTubeFront.y - topTubeJoint.y)) / (topTubeFront.x - topTubeJoint.x) }, // top tube above the BB, where the rider stands
     groundY,
     frontRadius: fr,
     rearRadius: rr,
   };
+}
+
+/** Centre lines of the frame and the fork. */
+export function frameLines(b: Base): { frame: [Pt, Pt][]; fork: [Pt, Pt][] } {
+  const p = points(b), fork: [Pt, Pt][] = [[p.htBottom, p.crown], [p.crown, p.frontAxle]];
+  if (isTriangle(b)) return { frame: [[p.rearAxle, p.elbow], [p.elbow, p.htTop], [p.rearAxle, p.htBottom], [p.standoverTop, p.bb], [p.htTop, p.htBottom]], fork };
+  if (b.nose) fork[0] = [p.steerTop, p.crown];
+  return { frame: [[p.rearAxle, p.bb], [p.rearAxle, p.stayJoint], [p.bb, p.seatTop], [p.topTubeJoint, p.htTop], [p.bb, b.nose ? p.steerTop : p.htBottom], [p.htTop, p.htBottom], ...(b.rack ? [p.rack] : [])], fork };
 }
 
 export function derived(b: Base): Record<DerivedKey, number> {
@@ -81,7 +109,7 @@ export function derived(b: Base): Record<DerivedKey, number> {
     bbHeight: p.rearRadius - b.bbDrop,
     chainstayAngle: (Math.asin(b.bbDrop / b.chainstay) * 180) / Math.PI,
     effectiveTopTube: b.reach + b.stack / Math.tan(rad(b.seatAngle)),
-    topTubeAngle: (Math.atan2(p.htTop.y - p.topTubeJoint.y, p.htTop.x - p.topTubeJoint.x) * 180) / Math.PI,
+    topTubeAngle: (Math.atan2(p.topTubeFront.y - p.topTubeJoint.y, p.topTubeFront.x - p.topTubeJoint.x) * 180) / Math.PI,
     standover: p.standoverTop.y - p.groundY,
   };
 }
@@ -92,6 +120,7 @@ export function isValid(b: Base): boolean {
   if (!BASE_KEYS.every((k) => Number.isFinite(b[k]))) return false;
   if (![b.headAngle, b.seatAngle].every((a) => a > 45 && a <= 90)) return false;
   if (![b.headTube, b.chainstay, b.seatTube, b.rimFront, b.rimRear, b.tireFront, b.tireRear].every((v) => v > 0)) return false;
+  if (![b.nose ?? 0, b.rack ?? 0].every((v) => v >= 0 && v <= 1500)) return false;
   if (b.topTubeDrop < 0 || b.topTubeDrop >= b.seatTube) return false;
   if (b.chainstay <= Math.abs(b.bbDrop)) return false;
   const d = derived(b);

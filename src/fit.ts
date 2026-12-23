@@ -1,4 +1,4 @@
-import { derived, type Base, type FieldKey } from './geometry';
+import { derived, isTriangle, type Base, type FieldKey } from './geometry';
 
 export const TYPES = ['mtb', 'road', 'gravel', 'commute', 'folding', 'cargo', 'minivelo'] as const;
 export type BikeType = (typeof TYPES)[number];
@@ -47,7 +47,9 @@ export function conflicts(b: Base, rider: Rider): Map<FieldKey, string> {
   const saddle = 0.883 * leg;
   if (b.seatTube > saddle - 70) out.set('seatTube', `Подседельная ${mm(b.seatTube)} мм длиннее допустимой ${mm(saddle - 70)} мм — седло не опустится достаточно низко`);
   else if (saddle - b.seatTube > 330) out.set('seatTube', `Штырь выйдет на ${mm(saddle - b.seatTube)} мм — рама мала для такого роста`);
+  if (isTriangle(b)) return out; // one size for everybody, and these norms are for diamond frames
   for (const key of Object.keys(ENVELOPE) as (keyof typeof ENVELOPE)[]) {
+    if (b.nose && /^(wheelbase|totalLength|frontCenter)$/.test(key)) continue; // a load between the bar and the wheel makes any bike long
     const ranges = TYPES.map((t) => scaledRange(key, t, rider.height)).filter((r): r is [number, number] => r !== null);
     const lo = Math.min(...ranges.map((r) => r[0]));
     const hi = Math.max(...ranges.map((r) => r[1]));

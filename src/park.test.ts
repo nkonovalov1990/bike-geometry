@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { MODELS } from './catalog';
 import { DEFAULTS } from './geometry';
-import { FLOOR, LANES, PARK, RAMPS, SOLID, cruise, enter, fend, lane, lap, length, other, roam, surface, type Jump, type Moves } from './park';
+import { FLOOR, LANES, PARK, RAMPS, SOLID, cruise, enter, fend, lane, lap, length, meet, other, remount, roam, surface, type Jump, type Moves } from './park';
 import { spec, start, type Keys, type State } from './physics';
 
 const DT = 1 / 120, rider = { height: 178 }, kona = spec(DEFAULTS, 1, rider), GAS: Keys = { steer: 0, gas: 1, brake: 0 };
@@ -119,6 +119,43 @@ it('the hill can be climbed from a standstill and gives speed on the way down', 
   for (let i = 0; i < 1200 && down.x > 585; i++) roam(down, kona, GAS, DT);
   expect(down.v).toBeGreaterThan(12);
 });
+it('riders who meet hard both fall, a brush only pushes, and over a head is free', () => {
+  const L = kona.L, me = () => put({ x: 510, z: 0, v: 9 }), against = (more: Partial<State>) => put({ x: 510 + 2 * L + 0.4, z: 0, yaw: Math.PI, v: 6, ...more });
+  const head = meet(me(), L, against({}), L);
+  expect(head).toBeTypeOf('object');
+  if (typeof head === 'object') { expect(head.a.x).toBeLessThan(2); expect(head.b.x).toBeGreaterThan(0); }
+  const own = me();
+  expect(meet(own, L, put({ x: 510, z: 0.4, v: 8.5, yaw: -0.1 }), L)).toBe('touch');
+  expect(own.z).toBeLessThan(-0.1);
+  expect(own.v).toBeGreaterThan(5);
+  expect(meet(me(), L, { ...against({}), mid: FLOOR + 2 }, L)).toBeUndefined();
+  expect(meet(me(), L, put({ x: 510, z: 1, v: 0 }), L)).toBeUndefined();
+});
+it('a rider who fell anywhere on a lane gets up and rides on', () => {
+  for (const on of [0, 1, 2]) for (let at = 0; at < lap(LANES[on]!); at += 7) {
+    const p = other(kona.L, on, at, 9.4), { x, z } = p.o;
+    remount(p, x + 1.5, z - 1);
+    expect(Math.hypot(p.o.x - x, p.o.z - z), `${on} ${at}`).toBeLessThan(45);
+    const from = p.at;
+    for (let t = 0; t < 8; t += DT) cruise(p, [p], undefined, DT);
+    expect((((p.at - from) % lap(LANES[on]!)) + lap(LANES[on]!)) % lap(LANES[on]!), `${on} ${at}`).toBeGreaterThan(15);
+    expect(p.fell ?? 0, `${on} ${at}`).toBe(0);
+    expect(Math.hypot(p.off?.x ?? 0, p.off?.z ?? 0)).toBeLessThan(0.1);
+  }
+});
 it('riding hard into a tent or a wall is a fall', () => {
   for (const [x, z, yaw] of [[474, -31, -Math.PI / 2], [505, 8, -Math.PI / 2], [632, -38, 0]] as const) { ride(put({ x, z, yaw, v: 9 }), 1.6); expect(falls, `${x}`).toBe(1); }
+});
+it('a bike pushed into the side of a ramp from anywhere is never thrown up faster than it rode', () => {
+  const k = kona.L;
+  for (const r of RAMPS) for (const side of [-1, 1]) for (const turn of [0.6, 1.1, Math.PI / 2, 2.2]) for (const v of [3, 6, 9]) {
+    const o = put({ x: r.x + (r.back ? -1 : 1) * length(r) * 0.4, z: r.z + side * (r.width / 2 + 4), yaw: -side * turn, v }, k);
+    let fastest = v;
+    for (let t = 0; t < 2; t += DT) {
+      const was = o.air;
+      if (roam(o, kona, GAS, DT)?.crash || fend(o, SOLID)) break;
+      if (o.air && !was) expect(o.vy, `ramp at ${r.x}, ${r.z} from ${side}, ${turn}, ${v} m/s`).toBeLessThan(0.8 * fastest + 0.8);
+      fastest = Math.max(fastest, o.v);
+    }
+  }
 });

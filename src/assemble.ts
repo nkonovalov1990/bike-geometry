@@ -56,19 +56,19 @@ type Shape = { attributes: Record<string, [ArrayLike<number>, number]>; index?: 
 /** An object of three.js as data. `mat`: a name in makeMats, `only`, or the repeat of the bar tape. */
 export type Piece = { name: string; at: number[]; children: Piece[]; mesh?: { shape: Shape; mat: string | number; cast: boolean; many?: Float32Array } };
 
-const STEERED = /^(fork|frontWheel|discFront|caliperFront|bar$|stem|spacer|steerer|topCap)/, CRANK = /^(chainring|crank|pedal)/, REAR = /^(rearWheel|discRear|cog)/;
+const STEERED = /^(bar$|stem|spacer|steerer|topCap)/, WHEEL = /^(fork|frontWheel|discFront|caliperFront)/, CRANK = /^(chainring|crank|pedal)/, REAR = /^(rearWheel|discRear|cog)/;
 export function assemble({ base, person, cockpit, paint, kind }: Job): Piece {
   const p = points(base), root = new THREE.Group(), geos = new Geos(), mats = makeMats(), owned: THREE.Material[] = [], group = (to: THREE.Object3D, name: string) => { const g = new THREE.Group(); g.name = name; to.add(g); return g; };
   mats.frame.color.set(paint);
   mats.metal.color.set(0x7b7f86);
   const only = kind === 'own' ? undefined : new THREE.MeshStandardMaterial({ vertexColors: kind === 'guest' });
-  const body = group(root, 'body'), fork = group(root, 'fork'), steer = group(group(fork, 'turn'), 'steer'), crank = group(root, 'crank');
-  fork.position.set(p.htTop.x, p.htTop.y, 0);
-  steer.position.set(-p.htTop.x, -p.htTop.y, 0);
-  const moving = new Set<THREE.Object3D>([body, fork, steer, crank]);
+  const body = group(root, 'body'), crank = group(root, 'crank');
+  const steered = (top: { x: number; y: number }) => { const fork = group(root, 'fork'), steer = group(group(fork, 'turn'), 'steer'); fork.position.set(top.x, top.y, 0); steer.position.set(-top.x, -top.y, 0); return steer; };
+  const steer = steered(p.htTop), nose = base.nose ? steered(p.steerTop) : steer; // a front wheel far ahead of the bar turns about its own axis
+  const moving = new Set<THREE.Object3D>([body, steer, nose, crank]);
   for (const part of buildModel(base, person, cockpit)) {
     const o = build(part, { geos, mats, owned, textures: [] });
-    (STEERED.test(part.id) ? steer : CRANK.test(part.id) ? crank : body).add(o);
+    (STEERED.test(part.id) ? steer : WHEEL.test(part.id) ? nose : CRANK.test(part.id) ? crank : body).add(o);
     o.name = /^pedal[RL]/.test(part.id) ? 'pedal' : /^(frontWheel|discFront)/.test(part.id) ? 'front' : REAR.test(part.id) ? 'rear' : '';
     if (o.name) moving.add(o);
   }

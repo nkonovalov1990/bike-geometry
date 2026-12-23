@@ -16,8 +16,17 @@ describe('catalog', () => {
     expect(off(d.wheelbase, at(c.wheelbase, i))).toBeLessThan(16);
     expect(off(d.forkLength, at(c.forkLength, i))).toBeLessThan(4);
     expect(off(c.midStandover ? (p.htTop.y + p.topTubeJoint.y) / 2 - p.groundY : d.standover, at(c.standover, i))).toBeLessThan(16);
-    expect(b.forkOffset).toBeGreaterThan(25);
+    expect(b.forkOffset).toBeGreaterThan(24);
     expect(b.forkOffset).toBeLessThan(61);
+  });
+  it('Omnium: published trails and lengths come out, the rear wheel and the bar stay where the chart puts them', () => {
+    for (const [name, trail, length] of [['Cargo V3 M', 23.5, 2241], ['Mini-Max V3 M', 29.5, 2024.5], ['E-Cargo V3 M', 26, 2237], ['Mini V3, V3.1 M', 49.5, 1656], ['Nano V1', 51, 1498.3]] as const) {
+      const b = MODELS.find((m) => m.name === `Omnium ${name}`)!.base, d = derived(b), p = points(b);
+      expect(Math.abs(d.trail - trail), name).toBeLessThan(3);
+      expect(Math.abs(d.totalLength - length), name).toBeLessThan(12);
+      expect(p.rack[1].x - p.rack[0].x, name).toBeCloseTo(b.rack!);
+      if (b.nose) expect(p.htBottom.y / p.htBottom.x, name).toBeCloseTo(p.steerTop.y / p.steerTop.x); // the bar's tube ends on the beam
+    }
   });
   it('shared links keep their bikes', () => {
     expect([0, 1, 2, 3, 4, 292].map((i) => MODELS[i]?.name)).toEqual(['Kona Dew Deluxe L', 'Surly Krampus M', 'Woom Original 5', 'Cube Hyde 54', 'Shulz Big Time S', 'Outleap Zenith 2025 58']);
@@ -28,11 +37,20 @@ describe('catalog', () => {
   });
 });
 
+it('Strida: a triangle whose front tube is head tube and fork at once', () => {
+  const b = MODELS.find((m) => m.name.startsWith('Strida LT'))!.base, d = derived(b), p = points(b);
+  expect(isValid(b)).toBe(true);
+  expect(Math.abs(d.wheelbase - 890)).toBeLessThan(10); // measured on the photo, like the bottom bracket
+  expect(Math.abs(d.bbHeight - 278)).toBeLessThan(5);
+  expect(p.standoverTop.y).toBeGreaterThan(60); // the lower tube passes above the bottom bracket
+  expect(d.standover).toBeLessThan(400);
+});
+
 describe('search', () => {
   const names = (q: string, h?: number) => search(q, h).map((x) => x.bike.name);
   const best = (q: string, h?: number) => MODELS[search(q, h)[0]!.best]!.name;
   it('finds by brand, name, trim, in either alphabet', () => {
-    expect(names('')).toHaveLength(138);
+    expect(names('')).toHaveLength(148);
     expect(names('shulz')).toHaveLength(25);
     expect(names('шульц')).toEqual(names('shulz'));
     expect(names('surly')).toHaveLength(42);
@@ -44,6 +62,10 @@ describe('search', () => {
     expect(names('crm1 2024')).toEqual(['Outleap Rudeway CRM 2024', 'Outleap Hardway CRM 2024']);
     expect(names('бенно')).toEqual(['Benno Boost']);
     for (const q of ['riese muller', 'Riese Müller', 'ризе мюллер', 'multicharger']) expect(names(q)).toEqual(['Riese & Müller Multicharger3']);
+    for (const q of ['strida', 'страйда']) expect(names(q)).toEqual(['Strida LT, 5 QR+, EVO 16″', 'Strida SX, EVO 18″']);
+    expect(names('strida sx')).toEqual(['Strida SX, EVO 18″']);
+    for (const q of ['omnium', 'омниум']) expect(names(q)).toHaveLength(8);
+    expect(names('omnium mini')).toEqual(expect.arrayContaining(['Omnium Mini V3, V3.1', 'Omnium Mini-Max V3']));
     expect(names('nothing')).toEqual([]);
   });
   it('picks the size named in the query', () => {

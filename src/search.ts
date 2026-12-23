@@ -6,7 +6,7 @@ export type Hit = { bike: Bike; best: number; fits: Set<number> }; // best: the 
 const ABC: Record<string, string> = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'zh', з: 'z', и: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
 /** Lower-case Latin words, so that «риот» finds Riot and "kukisvum" finds Кукисвумчорр. */
 const words = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[а-я]/g, (c) => ABC[c]!).replace(/(\d)[,.](\d)/g, '$1.$2').replace(/(20)(\d\d)–(\d\d)/g, '$1$2 $1$3').replace(/['’]/g, '').split(/[^a-z0-9.]+/).filter(Boolean);
-const SAID: Record<string, string> = { Shulz: 'шульц шульз', Outleap: 'аутлип оутлип', Surly: 'сурли серли', Cube: 'куб кьюб', Kona: 'кона', Woom: 'вум', Benno: 'бенно', 'Riese & Müller': 'ризе мюллер мюлер muller mueller мультичарджер' };
+const SAID: Record<string, string> = { Shulz: 'шульц шульз', Outleap: 'аутлип оутлип', Surly: 'сурли серли', Cube: 'куб кьюб', Kona: 'кона', Woom: 'вум', Benno: 'бенно', Strida: 'страйда стрида', Omnium: 'омниум омниюм', 'Riese & Müller': 'ризе мюллер мюлер muller mueller мультичарджер' };
 
 export const BIKES: readonly Bike[] = [...new Set(MODELS.map((m) => m.bike))].map((name) => {
   const ids = MODELS.flatMap((m, i) => (m.bike === name ? [i] : [])).sort((a, b) => MODELS[a]!.base.seatTube - MODELS[b]!.base.seatTube); // MODELS is append-only, so a size may come later

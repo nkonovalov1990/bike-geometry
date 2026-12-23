@@ -11,6 +11,7 @@ export type State = { base: Base; locks: Set<FieldKey>; rider?: Rider; cockpit?:
 export function encode(s: State): string {
   const p = new URLSearchParams();
   for (const k of BASE_KEYS) p.set(k, String(s.base[k]));
+  for (const k of ['nose', 'rack'] as const) if (s.base[k]) p.set(k, String(s.base[k]));
   if (s.locks.size) p.set('lock', [...s.locks].join(','));
   if (s.rider) {
     p.set('h', String(s.rider.height));
@@ -37,11 +38,12 @@ export function decode(hash: string): State {
   };
   // Links made before topTubeDrop existed meant a joint at the seat tube top and, with no `bar`, a road bar.
   const legacy = p.has('stack') && !p.has('topTubeDrop');
-  const base = { ...DEFAULTS, ...(legacy && { topTubeDrop: 0 }) };
+  const base: Base = { ...DEFAULTS, ...(legacy && { topTubeDrop: 0 }) };
   for (const k of BASE_KEYS) {
     const v = num(k);
     if (Number.isFinite(v) && (!k.startsWith('rim') || RIM_SIZES.some((r) => r.bsd === v))) base[k] = v;
   }
+  for (const k of ['nose', 'rack'] as const) if (num(k) > 0) base[k] = num(k);
   const locks = new Set((p.get('lock') ?? '').split(',').filter(isFieldKey));
   const rider = riderFrom(num('h'), num('inseam'));
   const inRange = (k: keyof typeof COCKPIT_LIMITS, fallback: number, step = 1) => {
