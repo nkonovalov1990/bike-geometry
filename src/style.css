@@ -58,7 +58,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 .scene, .drawing { position: absolute; inset: 0; width: 100%; height: 100%; }
 .scene { touch-action: none; }
 .scene:not(:has(canvas)) { display: grid; place-items: center; color: var(--ink-2); }
-#compare svg { display: none; }
+#compare svg, #reset svg { display: none; }
 #compare[aria-pressed='true'] { background: var(--ink); color: var(--surface); }
 .stage:not(.v3) { background: var(--panel-2d); }
 .stage:not(.v3) .scene, .v3 .drawing { display: none; }
@@ -194,6 +194,45 @@ select { height: 28px; padding: 0 8px; border: 0; border-radius: calc(7px * var(
 .toe { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 13px; }
 .toe.bad { color: var(--warn); }
 
+/* ---------- ride: the scene over a status bar, its own panel instead of the parameters ---------- */
+:root { --sky: light-dark(#eef1f3, #17181b); --land: light-dark(#dfe3df, #1d1f21); --road: light-dark(#f4f4f2, #2a2b2f); --grid: light-dark(#bdbdb8, #4a4b52); --ok: light-dark(#1f9d55, #3ecf7c); --miss: light-dark(#a8a8a4, #6a6a6e); --skin: light-dark(#c9a48a, #b08d75); --jersey: light-dark(#f7f7f5, #dcdcd8); --shorts: light-dark(#2b2d33, #3a3d45); --shoe: light-dark(#18181a, #0f1012); }
+.ride, .ride-panel { display: none; }
+.riding .stage { background: var(--surface); }
+.riding .scene, .riding .drawing, .riding .tabs, .riding .panel, .riding .context { display: none; }
+.riding .ride { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; height: 100%; }
+.ride:not(:has(canvas)) { place-items: center; color: var(--ink-2); }
+.ride-view { position: relative; overflow: hidden; background: var(--sky); }
+.ride-view canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.ride-foot { display: flex; align-items: center; gap: 20px; padding: 8px 16px; border-top: 1px solid var(--line); }
+.ride-foot p { font-weight: 500; }
+.ride-foot div { flex: 1; height: 4px; border-radius: 2px; background: var(--well-2); overflow: hidden; }
+.ride-foot div i { display: block; width: 0; height: 100%; background: var(--ink); }
+.ride-touch { display: none; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 0 16px 12px; }
+.ride-touch button { height: 60px; padding: 0; border: 0; border-radius: calc(14px * var(--round)); background: var(--well); font-weight: 500; touch-action: none; user-select: none; -webkit-user-select: none; }
+.ride-touch button:active { background: var(--well-2); }
+@media (max-width: 900px), (pointer: coarse) { .ride-touch { display: grid; } }
+.riding:not(.folded) .inspector { display: block; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--well-2) transparent; }
+.riding .ride-panel { display: block; padding: 16px 16px 28px; }
+.ride-panel table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+.ride-panel thead td { width: 43%; }
+.ride-panel th, .ride-panel td { padding: 4px 0; text-align: right; vertical-align: baseline; font-weight: 500; }
+.ride-panel th:first-child { text-align: left; white-space: nowrap; font-weight: 400; color: var(--ink-2); }
+.ride-panel thead th { padding: 0 0 4px 10px; vertical-align: bottom; line-height: 1.25; }
+.ride-panel thead i { display: block; width: 10px; height: 10px; margin: 0 0 6px auto; border-radius: 50%; background: var(--frame); }
+.ride-panel thead th:last-child i { background: var(--hot); opacity: 0.6; }
+.ride-panel tbody th[colspan] { padding: 16px 0 4px; font-weight: 600; color: var(--ink); }
+.rival { width: 100%; padding: 0; border: 0; background: none; font-weight: 500; line-height: 1.25; text-align: right; text-decoration: underline dotted var(--ink-2); text-underline-offset: 4px; }
+.rival:hover { color: var(--hot); }
+.ride-boost { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 18px; color: var(--ink-2); }
+.ride-boost .seg button { height: 26px; padding: 0 10px; font-size: 13px; }
+.ride-result { margin-bottom: 20px; padding: 14px 16px 16px; border-radius: calc(12px * var(--round)); background: var(--well); font-size: 13px; }
+.ride-result h2, .ride-notes h2 { font-size: 14px; font-weight: 600; }
+.ride-result p { margin-top: 8px; }
+.ride-result b { font-weight: 600; }
+.ride-notes { margin-top: 24px; color: var(--ink-2); font-size: 13px; }
+.ride-notes h2 { color: var(--ink); }
+.ride-notes p { margin-top: 6px; }
+
 /* ---------- menus ---------- */
 .pop { position: fixed; inset: auto; margin: 0; padding: 6px; border: 0; border-radius: calc(14px * var(--round)); background: var(--surface); color: var(--ink); box-shadow: var(--lift); }
 .picker { width: min(460px, calc(100vw - 16px)); padding: 0; overflow: hidden; }
@@ -245,21 +284,22 @@ select { height: 28px; padding: 0 8px; border: 0; border-radius: calc(7px * var(
   .app { grid-template: auto min(46dvh, 66vw) auto / minmax(0, 1fr); height: auto; }
   .top { position: sticky; z-index: 4; top: 0; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 6px 8px; background: var(--surface); }
   .top .end { justify-content: flex-start; }
-  .top .seg { order: -1; margin-right: auto; }
+  .top .seg { flex: none; order: -1; margin-right: auto; }
   #fold { display: none; }
   .folded .inspector { display: grid; }
   .stage { position: sticky; z-index: 3; top: 89px; }
   .inspector { border: 0; }
+  .app.riding { grid-template-rows: auto min(66dvh, 560px) auto; }
+  .riding.folded .inspector { display: block; }
   .context { height: auto; min-height: 120px; }
 }
 @media (max-width: 760px) { .dim text { font-size: 48px; stroke-width: 8px; } }
 @media (max-width: 480px) {
-  #compare { width: 36px; padding: 0; }
-  #compare svg { display: block; }
-  #compare span { display: none; }
+  #compare, #reset { width: 36px; padding: 0; }
+  #compare svg, #reset svg { display: block; }
+  #compare span, #reset span { display: none; }
   .top .seg button { padding: 0 9px; }
   .top .end { gap: 2px; }
-  #reset { padding: 0 6px; }
   .picker-find { flex-wrap: wrap; }
   .bike:has(.size + .size) { flex-wrap: wrap; gap: 6px; padding-bottom: 12px; }
   .bike:has(.size + .size) .pick { flex-basis: 100%; }

@@ -16,7 +16,7 @@ const TAU = Math.PI * 2;
 
 // ---------- materials (live for the whole mount; colours follow the CSS theme) ----------
 
-function makeMats() {
+export function makeMats() {
   const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o);
   return {
     frame: new THREE.MeshPhysicalMaterial({ metalness: 0.25, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08 }),
@@ -32,7 +32,7 @@ function makeMats() {
 
 const partMat = (mats: Mats, m: Mat) => mats[m];
 
-function cssColor(name: string, fallback: string) {
+export function cssColor(name: string, fallback: string) {
   const probe = document.body.appendChild(document.createElement('i')); // resolves light-dark(), which three.js cannot parse
   probe.style.color = `var(${name}, ${fallback})`;
   const color = getComputedStyle(probe).color;
@@ -43,7 +43,7 @@ function cssColor(name: string, fallback: string) {
 // ---------- geometry helpers ----------
 
 /** Geometry cache for one update: repeated shapes share one geometry; all are disposed together. */
-class Geos {
+export class Geos {
   private map = new Map<string, THREE.BufferGeometry>();
   private n = 0;
   get<T extends THREE.BufferGeometry>(key: string | null, make: () => T): T {
@@ -509,7 +509,7 @@ function buildSaddle(p: Of<'saddle'>, c: Ctx) {
   return g;
 }
 
-function build(p: Part, c: Ctx): THREE.Object3D {
+export function build(p: Part, c: Ctx): THREE.Object3D {
   switch (p.kind) {
     case 'tube': return buildTube(p, c);
     case 'wheel': return buildWheel(p, c);

@@ -15,6 +15,11 @@ describe('url', () => {
     expect(decode('')).toEqual({ base: DEFAULTS, locks: new Set() });
   });
 
+  it('keeps the view: 3D and ride, nothing else', () => {
+    for (const view of ['3d', 'ride'] as const) expect(decode(encode({ base: DEFAULTS, locks: new Set(), view })).view).toBe(view);
+    expect(decode('#view=x').view).toBeUndefined();
+  });
+
   it('garbage values are ignored, valid ones applied', () => {
     expect(decode('#stack=abc&reach=400&tireFront=').base).toEqual({ ...DEFAULTS, reach: 400, topTubeDrop: 0 });
   });

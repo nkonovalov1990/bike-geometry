@@ -17,21 +17,23 @@
           <button type="button" id="share" class="btn">Поделиться</button>
         </div>
         <div class="side end">
-          <button type="button" id="reset" class="btn quiet" title="Вернуть исходную геометрию" hidden>Сбросить</button>
+          <button type="button" id="reset" class="btn quiet" aria-label="Сбросить" title="Вернуть исходную геометрию" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10a5.5 5.5 0 1 0 1.8-4.1M4.5 3.8v3h3" /></svg><span>Сбросить</span></button>
           <button type="button" id="undo" class="btn icon" aria-label="Отменить" title="Отменить (⌘Z)"><svg viewBox="0 0 20 20"><path d="M7.5 4 4 7.5 7.5 11M4.5 7.5h7a4.25 4.25 0 0 1 0 8.5H8" /></svg></button>
           <button type="button" id="paint" class="btn" popovertarget="paints"><i></i>Цвет рамы</button>
-          <div class="seg" role="group" aria-label="Вид"><button type="button" data-view="2d">2D</button><button type="button" data-view="3d">3D</button></div>
+          <div class="seg" role="group" aria-label="Вид"><button type="button" data-view="2d">2D</button><button type="button" data-view="3d">3D</button><button type="button" data-view="ride">Поездка</button></div>
           <button type="button" id="fold" class="btn icon" aria-controls="inspector" aria-expanded="true" aria-label="Панель параметров" title="Скрыть или показать панель"><svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2.5" /><path d="M12.5 4v12" /></svg></button>
         </div>
       </header>
       <section class="stage" aria-label="Велосипед">
         <div id="scene" class="scene" role="group" aria-label="3D-модель велосипеда" aria-live="polite"></div>
         <svg id="art" class="drawing" aria-label="Схема велосипеда с размерами"></svg>
+        <div id="ride" class="ride"></div>
       </section>
       <aside class="inspector" id="inspector" aria-label="Параметры">
         <div id="tabs" class="tabs" role="tablist" aria-label="Разделы"></div>
         <div id="panel" class="panel" role="tabpanel"></div>
         <div id="context" class="context"></div>
+        <div id="ride-panel" class="ride-panel"></div>
       </aside>
       <div id="tip" class="tip" role="tooltip"></div>
       <div id="picker" class="pop picker" popover role="dialog" aria-labelledby="picker-title">

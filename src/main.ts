@@ -11,6 +11,7 @@ import { type Hit, search } from './search';
 import { solve } from './solver';
 import { decode, encode } from './url';
 import type { mount } from './scene3d';
+import type { mountRide } from './ride';
 
 const $ = <T extends Element = HTMLElement>(q: string, root: ParentNode = document) => root.querySelector<T>(q)!;
 const f = (n: number) => n.toFixed(1);
@@ -23,7 +24,7 @@ const known = modelIndex(init.base);
 let cur: Snap = { base: init.base, cockpit: init.cockpit ?? DEFAULT_COCKPIT, paint: init.color ?? MODELS[known]?.paint ?? '#2b5fd9', name: MODELS[known]?.name ?? 'Свой велосипед', ref: init.base };
 const locks = init.locks;
 let rider: Rider | undefined = init.rider;
-let view: '2d' | '3d' = init.view ?? '2d';
+let view: '2d' | '3d' | 'ride' = init.view ?? '2d';
 let vs = init.vs; // index of the model the current bike is compared with
 let align: Align = init.align ?? 'bb';
 let geoView: 'table' | 'edit' = 'table'; // the frame tab while comparing
@@ -56,7 +57,16 @@ const TABS = [['geo', 'Рама'], ['bar', 'Руль'], ['rider', 'Райдер'
 const stage = $('.stage'), art = $<SVGSVGElement>('#art');
 let scene: ReturnType<typeof mount> | undefined;
 let artKey = '', modelKey = '';
+let ride: ReturnType<typeof mountRide> | undefined;
 function drawStage() {
+  if (view !== 'ride') ride?.pause();
+  else if (!ride) return void loadRide();
+  else {
+    // the bike you compare with is the ghost; without one, a long cargo bike shows the difference best
+    const other = MODELS[vs ?? MODELS.findIndex((m) => m.name === 'Surly Big Dummy L' && !same(m.base, cur.base))] ?? MODELS[0]!;
+    ride.set(cur, other, rider);
+    return;
+  }
   if (view === '2d') {
     const issues = rider ? conflicts(cur.base, rider) : new Map<FieldKey, string>();
     const key = JSON.stringify([cur.base, rider, vs, align]);
@@ -89,6 +99,25 @@ function load3d() {
   })();
 }
 
+let loadingRide: Promise<void> | undefined;
+function loadRide() {
+  const box = $('#ride');
+  loadingRide ??= (async () => {
+    box.textContent = 'Загрузка поездки…';
+    try {
+      const { mountRide } = await import('./ride');
+      box.textContent = '';
+      ride = mountRide(box, $('#ride-panel'));
+      pickBy($('#ride-panel .rival'), 'vs', $('#compare'));
+      if (view === 'ride') drawStage();
+    } catch {
+      box.textContent = 'Не удалось загрузить поездку';
+    } finally {
+      loadingRide = undefined;
+    }
+  })();
+}
+
 // ---------- editing ----------
 let failed: { key: FieldKey; msg: string } | null = null;
 /** Applies edits on top of `from`, so a drag never drifts and returns to where it began. */
@@ -105,7 +134,7 @@ function edit(edits: [FieldKey, number][], from: Base) {
 }
 let queued = 0, saveTimer = 0;
 const schedule = () => { queued ||= requestAnimationFrame(() => { queued = 0; update(); }); };
-const hashOf = () => encode({ base: cur.base, locks, rider, cockpit: cur.cockpit, color: cur.paint, ...(view === '3d' && { view }), ...(vs !== undefined && { vs, align }) });
+const hashOf = () => encode({ base: cur.base, locks, rider, cockpit: cur.cockpit, color: cur.paint, ...(view !== '2d' && { view }), ...(vs !== undefined && { vs, align }) });
 const setActive = (key: FieldKey | null) => { if (key !== active) { active = key; schedule(); } };
 
 // ---------- inspector ----------
@@ -309,6 +338,7 @@ function update() {
   $('#compare').setAttribute('aria-pressed', String(vs !== undefined));
   $<HTMLButtonElement>('#undo').disabled = !past.some(differs);
   stage.classList.toggle('v3', view === '3d');
+  $('#app').classList.toggle('riding', view === 'ride');
   for (const b of document.querySelectorAll<HTMLElement>('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
   for (const b of document.querySelectorAll<HTMLElement>('[data-paint]')) b.setAttribute('aria-pressed', String(b.dataset.paint === cur.paint));
   $<HTMLInputElement>('#paints input').value = cur.paint;
@@ -430,11 +460,15 @@ function openPicker(m: typeof mode, by: HTMLElement) {
   picker.style.top = `${r.bottom + 8}px`;
   picker.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 468))}px`;
 }
-for (const [id, m] of [['#name', 'load'], ['#compare', 'vs']] as const)
-  $(id).addEventListener('click', (e) => { // runs before the browser toggles the menu
+/** `at` is the button the menu opens under. */
+function pickBy(button: HTMLElement, m: typeof mode, at = button) {
+  button.addEventListener('click', (e) => { // runs before the browser toggles the menu
     if (picker.matches(':popover-open') && mode !== m) e.preventDefault(); // already open for the other button: switch it over
-    openPicker(m, $(id));
+    openPicker(m, at);
   });
+}
+pickBy($('#name'), 'load');
+pickBy($('#compare'), 'vs');
 picker.addEventListener('toggle', (e) => {
   if ((e as ToggleEvent).newState !== 'open') return;
   if (matchMedia('(hover: hover)').matches) find.focus(); // no keyboard popping up over the list on phones
@@ -446,7 +480,7 @@ function choose(i: number) {
   const { base, paint, name } = MODELS[i]!;
   if (mode === 'load') { load({ base: { ...base }, cockpit: DEFAULT_COCKPIT, paint, name }); return; }
   vs = i;
-  view = '2d'; // the outline is on the drawing
+  if (view !== 'ride') view = '2d'; // the outline is on the drawing; in a ride the second bike is the ghost
   geoView = 'table';
   $('#app').classList.remove('folded');
   $('#fold').setAttribute('aria-expanded', 'true');
