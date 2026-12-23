@@ -1,8 +1,9 @@
-// The rider: legs follow the pedals, arms follow the bar, the head looks into the turn. Same millimetre space as the bike model.
+// The rider: the sculpted body bent so that legs follow the pedals and arms the bar; the head looks into the turn. Same millimetre space as the bike model.
 import * as THREE from 'three';
 import { ParametricGeometry } from 'three/addons/geometries/ParametricGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FOREARM, TORSO, UPPER_ARM, type Pose } from './physics';
+import { BONES, TALL, sculpture } from './body';
+import { FOREARM, UPPER_ARM, type Pose } from './physics';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z), Z = V(0, 0, 1), TAU = Math.PI * 2;
 
@@ -28,74 +29,54 @@ export function curve(rows: Rows, t: number): number[] {
 
 type Shape = (u: number, v: number, out: THREE.Vector3) => void; // u around, v along; both 0…1
 const skinOf = (f: Shape, around = 28, along = 24) => new ParametricGeometry(f, around, along);
-/** A limb along +y; +x is its back (hamstring, calf, triceps). Rows: share of the length, radius, extra radius at the back. */
-function limb(len: number, rows: Rows, from = 0, to = 1, more = 0, ends = [1, 1]) {
-  const cap = 0.12;
-  return skinOf((u, v, out) => {
-    const e = v < cap ? 1 - v / cap : v > 1 - cap ? (v - 1 + cap) / cap : 0, t = from + (to - from) * Math.min(1, Math.max(0, (v - cap) / (1 - 2 * cap)));
-    const [r, back] = curve(rows, t) as [number, number], a = u * TAU, R = r + more, round = Math.cos((e * Math.PI) / 2), over = Math.sin((e * Math.PI) / 2) * R * (v < 0.5 ? -ends[0]! : ends[1]!);
-    out.set(Math.cos(a) * (R + back * Math.max(0, Math.cos(a)) ** 1.5) * round, t * len + over, -Math.sin(a) * R * round);
-  });
-}
-
-const THIGH: Rows = [[0, 84, 12], [0.35, 80, 8], [0.7, 64, 4], [0.9, 55, 0], [1, 53, 0]], CALF: Rows = [[0, 52, 0], [0.12, 48, 8], [0.3, 47, 20], [0.55, 40, 12], [0.8, 30, 2], [1, 32, 0]];
-const ARM: Rows = [[0, 56, 0], [0.3, 49, 5], [0.7, 41, 3], [1, 37, 0]], FORE: Rows = [[0, 37, 0], [0.25, 40, 3], [0.6, 32, 0], [0.88, 25, 0], [1, 27, 0]];
-// share of the back's length, depth to the front, depth to the back, half width
-const TRUNK: Rows = [[-0.24, 62, 80, 104], [-0.14, 92, 116, 146], [-0.02, 102, 118, 160], [0.2, 100, 98, 148], [0.48, 106, 100, 160], [0.72, 110, 106, 182], [0.9, 96, 100, 178], [1.02, 74, 82, 128], [1.1, 58, 64, 76]];
-
-export type Mats = Record<'skin' | 'top' | 'shorts' | 'shoe' | 'accent' | 'hair', THREE.Material>;
-type Limbs = { side: number; leg: THREE.Group[]; arm: THREE.Group[]; foot: THREE.Group; hand: THREE.Group };
+export type Mats = Record<'skin' | 'top' | 'shorts' | 'shoe' | 'accent' | 'hair' | 'lens', THREE.Material>;
+type Limbs = { side: number; leg: THREE.Bone[]; arm: THREE.Bone[]; foot: THREE.Group; hand: THREE.Group };
 export class Figure {
   group = new THREE.Group();
   private geos: THREE.BufferGeometry[] = [];
   private limbs: Limbs[];
-  private head = new THREE.Group();
+  private head: THREE.Bone;
   private H: number;
+  private skeleton: THREE.Skeleton;
   constructor(private pose: Pose, height: number, private pivot: { x: number; y: number }, private axis: THREE.Vector3, private pedalZ: number, private m: Mats) {
-    const H = (this.H = height * 10), k = H / 1780, { hip, shoulder } = pose, sized = (rows: Rows) => rows.map(([t, ...r]) => [t!, ...r.map((x) => x * k)]);
-    const dir = V(shoulder.x - hip.x, shoulder.y - hip.y, 0).normalize(), front = V(dir.y, -dir.x, 0), trunk = sized(TRUNK);
-    /** Part of the trunk's surface, `more` mm thicker; `patch` keeps its edges flush. */
-    const wrap = (v0: number, v1: number, mat: keyof Mats, more = 0, u0 = 0, u1 = 1, patch = false) => {
-      const flush = (t: number) => Math.min(1, Math.min(t, 1 - t) * 7);
-      this.add(this.group, skinOf((u, v, out) => {
-        const t = v0 + (v1 - v0) * v, a = (u0 + (u1 - u0) * u) * TAU, [f, b, w] = curve(trunk, t) as [number, number, number];
-        const x = Math.cos(a), z = Math.sin(a), e = more * k * (patch ? flush(u) * flush(v) : 1), lie = (c: number) => Math.sign(c) * Math.abs(c) ** 0.86, bend = -34 * k * Math.sin(Math.PI * Math.min(1, Math.max(0, t)));
-        out.set(hip.x, hip.y, 0).addScaledVector(dir, t * TORSO * H).addScaledVector(front, bend + lie(x) * ((x > 0 ? f : b) + e)).setZ(-lie(z) * (w + e));
-      }, 40, 28), mat);
+    const H = (this.H = height * 10), k = H / TALL, { hip, shoulder } = pose, form = sculpture();
+    const bones = BONES.map(() => new THREE.Bone()), [trunk, head, thighR, thighL, calfR, calfL, upperR, upperL, foreR, foreL] = bones as [THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone];
+    this.group.add(...bones);
+    for (const cloth of [this.m.top, this.m.shorts]) cloth.onBeforeCompile = (s) => { // stripes in the frame's colour, zip and sleeve seams, drawn sharp at any distance
+      s.uniforms.trim = { value: (this.m.accent as THREE.MeshStandardMaterial).color };
+      s.vertexShader = s.vertexShader.replace('void main() {', 'attribute vec3 mark; varying vec3 vMark;\nvoid main() { vMark = mark;');
+      s.fragmentShader = s.fragmentShader.replace('void main() {', 'uniform vec3 trim; varying vec3 vMark;\nvoid main() {').replace('#include <map_fragment>', `#include <map_fragment>
+  vec3 px = max(fwidth(vMark), vec3(0.01)); // mm per pixel
+  diffuseColor.rgb = mix(diffuseColor.rgb, trim, clamp((vMark.x - 100.0) / px.x + 0.5, 0.0, 1.0));
+  if (vMark.x > 5.0) diffuseColor.rgb *= 1.0 - 0.6 * clamp((2.2 - abs(vMark.y)) / px.y + 0.5, 0.0, 1.0) - 0.35 * clamp((1.2 - abs(vMark.z)) / px.z + 0.5, 0.0, 1.0);`);
     };
-    wrap(-0.24, 0.1, 'shorts', 2);
-    wrap(0.03, 1.1, 'top', 7);
-    wrap(0.03, 0.055, 'accent', 9); // hem
-    wrap(0.6, 0.68, 'accent', 8.5); // chest band
-    wrap(1.06, 1.13, 'accent', 10); // collar
-    for (const u of [0.4, 0.5, 0.6]) wrap(0.09, 0.36, 'top', 19, u - 0.047, u + 0.047, true); // back pockets
-    this.add(this.group, new THREE.SphereGeometry(1, 20, 12).scale(98 * k, 60 * k, 136 * k), 'shorts').position.copy(V(hip.x, hip.y, 0).addScaledVector(dir, -0.2 * TORSO * H));
-
-    const head = V(shoulder.x, shoulder.y, 0).addScaledVector(dir, 100 * k).add(V(75 * k, 130 * k, 0));
-    const from = V(shoulder.x, shoulder.y, 0).addScaledVector(dir, 30 * k), neck = this.part(this.group, [[limb(from.distanceTo(head), sized([[0, 62, 0], [0.5, 53, 0], [1, 54, 0]])), 'skin']]);
-    this.place(neck, from, head);
-    this.head.position.copy(head);
-    this.head.scale.setScalar(k);
-    this.group.add(this.head);
+    // where the bones were when the body was sculpted
+    BONES.forEach(({ a, b }, i) => { if (i === 1) bones[i]!.position.set(...a); else this.place(bones[i]!, V(...a), V(...b)); bones[i]!.updateMatrix(); });
+    this.skeleton = new THREE.Skeleton(bones, bones.map((o) => o.matrix.clone().invert()));
+    for (const [mat, g] of Object.entries(form.body)) {
+      const o = new THREE.SkinnedMesh(g, this.m[mat as keyof Mats]);
+      o.castShadow = o.receiveShadow = true;
+      o.frustumCulled = false;
+      o.bind(this.skeleton, new THREE.Matrix4());
+      this.group.add(o);
+    }
+    for (const o of bones) o.scale.setScalar(k);
+    const dir = V(shoulder.x - hip.x, shoulder.y - hip.y, 0).normalize();
+    this.place(trunk, V(hip.x, hip.y, 0), V(shoulder.x, shoulder.y, 0));
+    this.head = head;
+    head.position.copy(V(shoulder.x, shoulder.y, 0).addScaledVector(dir, 88 * k).add(V(58 * k, 112 * k, 0)));
+    for (const [mat, g] of Object.entries(form.head)) {
+      const o = new THREE.Mesh(g, this.m[mat as keyof Mats]);
+      o.castShadow = o.receiveShadow = true;
+      head.add(o);
+    }
     this.face();
-
-    const [thigh, calf, arm, fore] = [sized(THIGH), sized(CALF), sized(ARM), sized(FORE)] as const, L = 0.245 * H;
     this.limbs = [1, -1].map((side) => {
       const foot = new THREE.Group();
       foot.scale.setScalar(k);
       this.group.add(foot);
       this.shoe(foot);
-      return {
-        side, foot, hand: this.glove(side, k),
-        leg: [
-          this.part(this.group, [[limb(L, thigh, 0.55, 1), 'skin'], [limb(L, thigh, 0, 0.7, 6 * k, [1, 0.12]), 'shorts'], [limb(L, thigh, 0.66, 0.715, 7 * k, [0.1, 0.1]), 'accent']]),
-          this.part(this.group, [[limb(L, calf, 0, 0.9), 'skin'], [limb(L, calf, 0.64, 1, 3.5 * k, [0.12, 1]), 'top'], [limb(L, calf, 0.67, 0.72, 4.5 * k, [0.1, 0.1]), 'accent']]),
-        ],
-        arm: [
-          this.part(this.group, [[limb(UPPER_ARM * H, arm, 0.4, 1), 'skin'], [limb(UPPER_ARM * H, arm, 0, 0.62, 7 * k, [1, 0.12]), 'top'], [limb(UPPER_ARM * H, arm, 0.57, 0.635, 8 * k, [0.1, 0.1]), 'accent']]),
-          this.part(this.group, [[limb(FOREARM * H, fore, 0, 0.93), 'skin'], [limb(FOREARM * H, fore, 0.74, 0.82, 4 * k, [0.12, 0.12]), 'shoe']]),
-        ],
-      };
+      return { side, foot, hand: this.glove(side, k), leg: side > 0 ? [thighR, calfR] : [thighL, calfL], arm: side > 0 ? [upperR, foreR] : [upperL, foreL] };
     });
   }
   private add(to: THREE.Object3D, g: THREE.BufferGeometry, mat: keyof Mats) {
@@ -105,44 +86,19 @@ export class Figure {
     to.add(m);
     return m;
   }
-  private part(to: THREE.Object3D, meshes: [THREE.BufferGeometry, keyof Mats][]) {
-    const g = new THREE.Group();
-    for (const [geo, mat] of meshes) this.add(g, geo, mat);
-    to.add(g);
-    return g;
-  }
-  /** Head, glasses and a ribbed helmet around the origin, facing +x. */
+  /** What the sculpted head wears besides the helmet: glasses, straps, the dial of the retention. */
   private face() {
-    const ball = (x: number, y: number, z: number, sx: number, sy: number, sz: number, mat: keyof Mats) => this.add(this.head, new THREE.SphereGeometry(1, 20, 14).scale(sx, sy, sz).translate(x, y, z), mat);
-    this.add(this.head, skinOf((u, v, out) => { // a skull narrowing to the chin
-      const a = u * TAU, p = v * Math.PI, y = -Math.cos(p), r = Math.sin(p), low = Math.max(0, -y);
-      out.set(Math.cos(a) * r * (Math.cos(a) > 0 ? 88 + 8 * low : 98 - 26 * low) + 10 * low, y * 112, -Math.sin(a) * r * (77 - 22 * low));
-    }, 32, 24), 'skin');
-    ball(-14, 12, 0, 90, 82, 81, 'hair');
-    ball(94, -14, 0, 17, 19, 12, 'skin'); // nose
-    ball(80, -52, 0, 12, 7, 24, 'skin'); // lips
+    this.add(this.head, skinOf((u, v, out) => { // a wraparound lens, cut out over the nose
+      const q = (u - 0.5) * 2, a = q * 1.3, nose = Math.exp(-((q / 0.13) ** 2)), low = -34 + 13 * q * q + 20 * nose, y = 14 + (low - 14) * (1 - v), bulge = 1 + 0.05 * Math.cos((v - 0.5) * 2.6);
+      out.set(4 + Math.cos(a) * 98 * bulge, y, -Math.sin(a) * 79 * bulge);
+    }, 48, 10), 'lens');
+    this.add(this.head, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 15 }, (_, i) => { const a = (i / 14 - 0.5) * 2.7; return V(4 + Math.cos(a) * 103, 15, -Math.sin(a) * 82); })), 40, 2.6, 6), 'shoe');
     for (const s of [-1, 1]) {
-      ball(-2, -14, s * 77, 17, 27, 8, 'skin'); // ears
-      for (const x of [34, -26]) this.add(this.head, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(x, 26, s * 86), V(x * 0.7 + 4, -30, s * 80), V(30, -92, s * 34), V(34, -106, 0)]), 16, 3, 6), 'shoe'); // straps
+      this.add(this.head, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(24, 8, s * 82), V(-10, 8, s * 82), V(-34, -4, s * 76)]), 10, 2.6, 6), 'shoe'); // temple
+      for (const x of [36, -34]) this.add(this.head, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(x, 26, s * 80), V(x * 0.6 + 6, -36, s * 72), V(22, -82, s * 45), V(30, -108, s * 12), V(30, -110, 0)]), 24, 3, 6), 'shoe'); // straps
     }
-    this.add(this.head, skinOf((u, v, out) => { // wraparound glasses
-      const a = (u - 0.5) * 2.5, y = 12 - 32 * (1 - v) * (1 - 0.35 * Math.abs(u - 0.5) * 2);
-      out.set(Math.cos(a) * 98, y, -Math.sin(a) * 82);
-    }, 24, 4), 'shoe');
-    // a shell around the head's long axis: p runs from the forehead over the top to the back, q across it
-    const shell = (p0: number, p1: number, q0: number, q1: number, grow: number, mat: keyof Mats) => this.add(this.head, skinOf((u, v, out) => {
-      const p = p0 + (p1 - p0) * v, q = q1 + (q0 - q1) * u, edge = Math.min(1, Math.min(u, 1 - u) * 5), g = 1 + grow * edge;
-      out.set(-10 + 132 * g * Math.cos(p), 24 + 108 * g * Math.sin(p) * Math.cos(q), 98 * g * Math.sin(p) * Math.sin(q));
-    }, 14, 26), mat);
-    const half = Math.PI / 2;
-    shell(0, Math.PI, -half, half, -0.05, 'shoe');
-    for (const q of [-1.12, -0.56, 0, 0.56, 1.12]) shell(0.02, Math.PI - 0.02, q - 0.17, q + 0.17, 0.07, 'top');
-    for (const s of [-1, 1]) shell(0, Math.PI, s > 0 ? half - 0.2 : -half - 0.1, s > 0 ? half + 0.1 : -half + 0.2, 0.06, 'top');
-    shell(0, 0.5, -half, half, 0.045, 'top');
-    shell(1.35, 1.6, -half, half, 0.045, 'accent');
-    shell(2.6, Math.PI, -half, half, 0.045, 'top');
-    ball(-112, -8, 0, 12, 12, 26, 'shoe'); // dial of the retention
-    this.head.children.slice(-10).forEach((o) => { o.rotation.z = -0.1; });
+    const dial = this.add(this.head, new THREE.CylinderGeometry(12, 12, 10, 18).rotateZ(Math.PI / 2), 'shoe');
+    dial.position.set(-114, 2, 0);
   }
   /** A shoe around the ankle's column, ball of the foot over the pedal axle at the origin. */
   private shoe(foot: THREE.Group) {
@@ -172,7 +128,7 @@ export class Figure {
     o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y)));
   }
   move(crank: number, steer: number, lean: number) {
-    const { H, pose } = this, k = H / 1780, pivot = V(this.pivot.x, this.pivot.y, 0), turned = new THREE.Quaternion().setFromAxisAngle(this.axis, -steer);
+    const { H, pose } = this, k = H / TALL, pivot = V(this.pivot.x, this.pivot.y, 0), turned = new THREE.Quaternion().setFromAxisAngle(this.axis, -steer);
     this.head.rotation.set(-lean * 0.6, -lean * 0.5, 0, 'YXZ'); // eyes level and into the turn
     for (const { side, leg, arm, foot, hand } of this.limbs) {
       const a = -Math.PI / 6 - crank + (side > 0 ? 0 : Math.PI), pedal = V(172.5 * Math.cos(a), 172.5 * Math.sin(a), side * this.pedalZ);
@@ -188,5 +144,5 @@ export class Figure {
       this.place(arm[1]!, elbow, wrist);
     }
   }
-  dispose() { for (const g of this.geos) g.dispose(); }
+  dispose() { for (const g of this.geos) g.dispose(); this.skeleton.dispose(); }
 }

@@ -6,7 +6,7 @@ import { buildModel, type Cockpit } from './model3d';
 import { build, cssColor, Geos, makeMats } from './scene3d';
 import { Figure } from './figure';
 import { SUN, forest, plants } from './forest';
-import { DROP, END, GATES, LINE, RAMP, TOP, braking, bump, climbLimit, flipTime, height, middle, narrow, pose, spec, start, step, stopping, TRUNK, turnRadius, type Keys, type Spec, type State } from './physics';
+import { DROP, END, GATES, LINE, RAMP, TOP, braking, bump, climbLimit, flipTime, height, middle, narrow, pose, press, spec, start, step, stopping, TRUNK, turnRadius, type Keys, type Spec, type State } from './physics';
 
 const TOP_LIMIT = 60, DT = 1 / 120, TEST_SPEED = 40 / 3.6;
 type Model = { name: string; base: Base; paint: string; cockpit?: Cockpit };
@@ -18,8 +18,8 @@ const PANEL = `<div class="ride-boost"><span id="boost-label">Разница</sp
   <table><thead><tr><td></td><th scope="col"><i></i><span data-v="a-name"></span></th><th scope="col"><i></i><button type="button" class="rival" popovertarget="picker" title="Выбрать призрака" data-v="b-name"></button></th></tr></thead>
     <tbody class="ride-now">${part('Сейчас', [['Скорость, км/ч', 'speed'], ['Вес на переднем', 'front']])}</tbody>
     <tbody>${part('Заезд', [['Змейка', 'slalom'], ['Перёд в воздухе', 'lifted'], ['Дуги на спуске', 'sweep'], ['Тормозной путь', 'stop']])}${part('Расчёт по геометрии', [['Перекладка', 'flip'], ['Разворот', 'radius'], ['Отрыв переда', 'climb'], ['Тормоз с 40 км/ч', 'brake']])}${part('Рама', [['Head angle', 'head'], ['Trail', 'trail'], ['Wheelbase', 'base'], ['Chainstay', 'stay']])}</tbody></table>
-  <div class="ride-notes"><h2>Управление</h2><p>Стрелки: вверх — крутить, вниз — тормоз, влево и вправо — наклон. R — заново.</p></div>
-  <div class="ride-notes"><h2>Что это за числа</h2><p>Перекладка — время из наклона 25° в одну сторону в 25° в другую. Это модель, а не замер. Разворот — самый тесный радиус. Тормозной путь — для сухой дороги с хорошим сцеплением, на рыхлом гравии он длиннее. Отрыв переда — крутизна, на которой переднее колесо начинает подниматься.</p><p>Призрак получает те же команды, что и вы. Усиление разницы меняет только перекладку.</p><p data-v="person"></p></div>`;
+  <div class="ride-notes"><h2>Управление</h2><p>Стрелки: вверх — крутить, вниз — тормоз, влево и вправо — наклон: чем дольше держите, тем он сильнее. R — заново.</p></div>
+  <div class="ride-notes"><h2>Что это за числа</h2><p>Перекладка — время из наклона 25° в одну сторону в 25° в другую на 20 км/ч. Наклон и руль считает модель Уиппла: она учитывает базу, вылет, угол рулевой, колёса и скорость. Это расчёт, а не замер. Разворот — самый тесный радиус. Тормозной путь — для сухой дороги с хорошим сцеплением, на рыхлом гравии он длиннее. Отрыв переда — крутизна, на которой переднее колесо начинает подниматься.</p><p>Призрак получает те же команды, что и вы. Усиление разницы меняет только то, как велосипед наклоняется и рулится.</p><p data-v="person"></p></div>`;
 
 export function mountRide(container: HTMLElement, panel: HTMLElement) {
   // ---------- scene ----------
@@ -145,7 +145,7 @@ export function mountRide(container: HTMLElement, panel: HTMLElement) {
       };
       this.accent = tone('--frame');
       if (!ghost) this.accent.color.set(model.paint);
-      this.figure = new Figure(pose(base, rider, model.cockpit), rider.height, p.htTop, this.axis, 107 + Math.max(0, base.tireRear / 2 - 21), { skin: tone('--skin'), top: tone('--jersey'), shorts: tone('--shorts'), shoe: tone('--shoe', 0.4), hair: tone('--hair', 1), accent: this.accent });
+      this.figure = new Figure(pose(base, rider, model.cockpit), rider.height, p.htTop, this.axis, 107 + Math.max(0, base.tireRear / 2 - 21), { skin: tone('--skin'), top: tone('--jersey'), shorts: tone('--shorts'), shoe: tone('--shoe', 0.4), hair: tone('--hair', 1), lens: tone('--shoe', 0.08), accent: this.accent });
       const inner = new THREE.Group(); // rear contact point at the origin, metres
       inner.scale.setScalar(0.001);
       inner.position.set(-p.rearAxle.x / 1000, -p.groundY / 1000, 0);
@@ -158,7 +158,12 @@ export function mountRide(container: HTMLElement, panel: HTMLElement) {
       const veil = new THREE.MeshBasicMaterial({ transparent: true, colorWrite: false }), solid: THREE.Mesh[] = []; // depth first: the ghost shows its outside only
       this.cloth.push(veil);
       this.root.traverse((o) => { o.castShadow = o.receiveShadow = false; if (o instanceof THREE.Mesh) { o.renderOrder = 2; if (!(o instanceof THREE.InstancedMesh)) solid.push(o); } });
-      for (const o of solid) o.add(Object.assign(new THREE.Mesh(o.geometry, veil), { renderOrder: 1 }));
+      for (const o of solid) {
+        const twin = o instanceof THREE.SkinnedMesh ? new THREE.SkinnedMesh(o.geometry, veil) : new THREE.Mesh(o.geometry, veil);
+        if (twin instanceof THREE.SkinnedMesh) { twin.bind((o as THREE.SkinnedMesh).skeleton, new THREE.Matrix4()); twin.frustumCulled = false; }
+        twin.renderOrder = 1;
+        o.add(twin);
+      }
     }
     reset() { this.state = start(); this.passed = []; this.lifted = 0; this.brake = this.stop = undefined; }
     step(keys: Keys) {
@@ -291,11 +296,12 @@ export function mountRide(container: HTMLElement, panel: HTMLElement) {
   }
 
   // ---------- loop ----------
-  let last = 0, acc = 0, look = 0, side = 0, tick = 0, slow = 0;
+  let last = 0, acc = 0, asked = 0, look = 0, side = 0, tick = 0, slow = 0;
   function advance(dt: number) {
     acc = Math.min(acc + dt, 0.1);
     for (; acc >= DT; acc -= DT) {
-      const k = { steer: Number(keys.right) - Number(keys.left), gas: Number(keys.up), brake: Number(keys.down) };
+      asked = press(asked, Number(keys.right) - Number(keys.left), DT);
+      const k = { steer: asked, gas: Number(keys.up), brake: Number(keys.down) };
       const n = me.passed.length;
       me.step(k);
       // the ghost waits at the top, so that every part of the course starts level

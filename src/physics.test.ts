@@ -4,15 +4,15 @@ import { MODELS } from './catalog';
 import { joint } from './figure';
 import { plants } from './forest';
 import { DEFAULTS } from './geometry';
-import { GATES, LINE, TOP, braking, bump, MAX_LEAN, climbLimit, flipTime, smooth, spec, start, step, turnRadius, type Keys, type State } from './physics';
+import { GATES, LINE, TOP, braking, bump, MAX_LEAN, climbLimit, flipTime, press, smooth, spec, start, step, turnRadius, type Keys, type State } from './physics';
 
 const rider = { height: 178 }, bike = (n: string) => MODELS.find((m) => m.name === n)!.base;
 const kona = MODELS[0]!.base;
-/** Rides the course by itself. Aims at a point of a smooth line through the gates, one second ahead. */
+/** Rides the course by itself. Like a person, knows where the bike will be in 0.4 s and aims from there at a smooth line through the gates, 1.2 s ahead. */
 function pilot(o: State): Keys {
-  const at = o.x + Math.max(4, o.v), next = GATES.findIndex((g) => g.x > at), b = GATES[next] ?? { x: at + 20, z: 0 }, a = GATES[next - 1] ?? { x: next ? GATES.at(-1)!.x : 15, z: next ? GATES.at(-1)!.z : 0 };
-  const z = a.z + (b.z - a.z) * smooth(at, a.x, b.x), dx = at - o.x, side = (z - o.z) * Math.cos(o.yaw) - dx * Math.sin(o.yaw);
-  const lean = Math.atan((2 * side * o.v ** 2) / (dx * dx + (z - o.z) ** 2) / 9.81);
+  const lead = 0.4, turn = ((9.81 * Math.tan(o.lean)) / Math.max(o.v, 2)) * lead, x = o.x + o.v * lead, z0 = o.z + o.v * lead * Math.sin(o.yaw + turn / 2), yaw = o.yaw + turn;
+  const at = x + Math.max(4, o.v * 1.2), next = GATES.findIndex((g) => g.x > at), b = GATES[next] ?? { x: at + 20, z: 0 }, a = GATES[next - 1] ?? { x: next ? GATES.at(-1)!.x : 15, z: next ? GATES.at(-1)!.z : 0 };
+  const z = a.z + (b.z - a.z) * smooth(at, a.x, b.x), dx = at - x, side = (z - z0) * Math.cos(yaw) - dx * Math.sin(yaw), lean = Math.atan((2 * side * o.v ** 2) / dx ** 2 / 9.81);
   return { steer: Math.max(-1, Math.min(1, lean / MAX_LEAN)) || 1e-6, gas: Number(o.x < LINE), brake: Number(o.x >= LINE) };
 }
 it('geometry moves the ride the way it should', () => {
@@ -57,6 +57,17 @@ it('a rider can clear the slalom, and the climb lifts the short bike only', () =
   expect(k.lifted).toBeGreaterThan(0.5);
   expect(d.lifted).toBe(0);
 });
+it('arrow keys are enough for the slalom, with the reaction time of a person', () => {
+  const s = spec(kona, 1.8, rider), o = start(), late: number[] = []; let gates = 0, asked = 0;
+  for (let t = 0; o.x < 160 && t < 60; t += 1 / 120) {
+    const x = o.x, wish = pilot(o).steer, short = wish - asked;
+    late.push(Math.abs(wish) < 0.15 || short * wish < 0 ? 0 : Math.sign(wish));
+    asked = press(asked, late.at(-25) ?? 0, 1 / 120); // 0.2 s
+    step(o, s, { steer: asked, gas: 1, brake: 0 }, 1 / 120);
+    if (GATES.some((g) => x < g.x && o.x >= g.x && Math.abs(o.z - g.z) < g.half)) gates++;
+  }
+  expect(gates).toBeGreaterThanOrEqual(7);
+});
 it('odd frames and riders of the constructor stay rideable', () => {
   for (const height of [100, 178, 230]) for (const b of [DEFAULTS, { ...DEFAULTS, chainstay: 330 }, { ...DEFAULTS, headAngle: 60, stack: 750 }, { ...DEFAULTS, reach: 250, headAngle: 80 }]) {
     const s = spec(b, 1.8, { height }), o = start();
@@ -71,4 +82,17 @@ it('a limb keeps the length of its bones', () => {
   expect(k.distanceTo(a)).toBeCloseTo(400, 3);
   expect(k.distanceTo(b)).toBeCloseTo(420, 3);
   expect(k.x).toBeGreaterThan(150); // bent forward
+});
+it('turns as a real bike does: bar the other way first, then a steady turn, then upright', () => {
+  const s = spec(kona, 1, rider), o = { ...start(), v: 6 };
+  let counter = 0;
+  const ride = (steer: number, seconds: number) => { for (let i = 0; i < seconds * 120; i++) { step(o, s, { steer, gas: 0, brake: 0 }, 1 / 120); o.v = 6; o.x = 10; if (i < 40) counter = Math.min(counter, o.steer); } };
+  ride(1, 4);
+  expect(counter).toBeLessThan(-0.02); // countersteer
+  expect(o.lean).toBeCloseTo(MAX_LEAN, 1);
+  const before = o.yaw;
+  ride(1, 0.5);
+  expect((o.yaw - before) / 0.5).toBeCloseTo((9.81 * Math.tan(o.lean)) / 6, 0); // the steady turn of a leaning bike
+  ride(0, 1.5);
+  expect(Math.abs(o.lean)).toBeLessThan(0.2); // key released: the bike rolls upright
 });

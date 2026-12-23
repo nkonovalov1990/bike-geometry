@@ -1,5 +1,6 @@
 // Riding model of the test drive. Metres, seconds, radians; x runs along the course, z to the right.
-import { derived, points, type Base } from './geometry';
+import { DEFAULTS, derived, points, type Base } from './geometry';
+import { balance, matrices, rider as hands, type Balance, type Hands, type Matrices } from './whipple';
 import { buildModel, type Cockpit } from './model3d';
 import type { Rider } from './fit';
 
@@ -24,7 +25,7 @@ export function pose(base: Base, rider: Rider, cockpit?: Cockpit): Pose {
   return { hip, shoulder: { x: hip.x + torso * Math.cos(k), y: hip.y + torso * Math.sin(k) }, hand };
 }
 
-export type Spec = { L: number; trail: number; b: number; h: number; omega: number; zeta: number };
+export type Spec = { L: number; trail: number; b: number; h: number; lambda: number; bike: Matrices; hands: Hands };
 /** b, h: centre of mass of rider and bike, ahead of the rear contact and above the ground. boost 1 = the model as it is, more = differences exaggerated. */
 export function spec(base: Base, boost: number, rider: Rider, cockpit?: Cockpit): Spec {
   const p = points(base), d = derived(base), { hip, shoulder, hand } = pose(base, rider, cockpit);
@@ -34,9 +35,16 @@ export function spec(base: Base, boost: number, rider: Rider, cockpit?: Cockpit)
     [BIKE_KG, { x: (p.rearAxle.x + p.frontAxle.x) / 2, y: 150 }],
   ];
   const cg = (c: 'x' | 'y') => mass.reduce((s, [m, q]) => s + m * q[c], 0) / M;
-  const L = d.wheelbase / 1000, ratio = ((1146 / d.wheelbase) * (130 / (Math.max(0, d.trail) + 60))) ** boost; // 1 for the default Kona; tyres and arms act like 60 mm of extra trail
+  const L = d.wheelbase / 1000, usual = derived(DEFAULTS), far = (x: number, k: number, lo: number, hi: number) => clamp(k + (x - k) * boost, lo, hi); // boost stretches the distance to the default Kona
   // odd frames and riders of the constructor must stay rideable
-  return { L, trail: d.trail / 1000, b: clamp((cg('x') - p.rearAxle.x) / 1000, 0.15 * L, 0.85 * L), h: Math.max(0.5, (cg('y') - p.groundY) / 1000), omega: clamp(4.6 * ratio, 1.2, 12), zeta: clamp(0.85 * (Math.max(20, d.trail) / 70) ** (0.35 * boost), 0.45, 1.5) };
+  const b = clamp((cg('x') - p.rearAxle.x) / 1000, 0.15 * L, 0.85 * L), h = Math.max(0.5, (cg('y') - p.groundY) / 1000);
+  const w = far(L, usual.wheelbase / 1000, 0.7, 2.4), lambda = far(rad(90 - base.headAngle), rad(90 - DEFAULTS.headAngle), 0.05, 0.6), wheel = (r: number) => ({ r: r / 1000, m: 2, xx: 0.8 * (r / 1000) ** 2, yy: 1.6 * (r / 1000) ** 2 });
+  const fork = mix(p.htTop, p.frontAxle, 0.35);
+  const bike = matrices({
+    w, c: far(d.trail / 1000, usual.trail / 1000, 0, 0.25), lambda, rear: wheel(p.rearRadius), front: wheel(p.frontRadius),
+    body: { x: (b / L) * w, h, m: M - 8, xx: 9.2, xz: 2.4, zz: 2.8 }, fork: { x: w - (p.frontAxle.x - fork.x) / 1000, h: (fork.y - p.groundY) / 1000, m: 4, xx: 0.059, xz: -0.0076, zz: 0.0071 },
+  });
+  return { L, trail: d.trail / 1000, b, h, lambda, bike, hands: hands(bike) };
 }
 
 /** What the geometry gives, in numbers. */
@@ -45,21 +53,21 @@ export const climbLimit = (s: Spec) => s.b / (s.h * (1 + RIPPLE)); // grade at w
 export const braking = (s: Spec) => G * Math.min(GRIP, 0.95 * (s.L - s.b) / s.h);
 export const stopping = (s: Spec, v: number) => v ** 2 / (2 * braking(s));
 export const turnRadius = (s: Spec) => s.L / Math.tan(MAX_STEER);
-/** Seconds to go from 25° on one side to 25° on the other. */
+/** Seconds to go from 25° on one side to 25° on the other at 20 km/h. */
 export function flipTime(s: Spec): number {
-  let lean = -MAX_LEAN, rate = 0, from = 0;
-  for (let t = 0; t < 6; t += 0.002) {
-    rate += (s.omega ** 2 * (MAX_LEAN - lean) - 2 * s.zeta * s.omega * rate) * 0.002;
-    lean += rate * 0.002;
-    if (!from && lean > -rad(25)) from = t;
-    if (lean > rad(25)) return t - from;
+  const o: Balance = { lean: 0, leanRate: 0, steer: 0, steerRate: 0 }, v = 20 / 3.6;
+  let from = 0;
+  for (let t = 0; t < 9; t += 1 / 480) {
+    balance(o, s.bike, s.hands, v, t < 3 ? -MAX_LEAN : MAX_LEAN, 1 / 480);
+    if (!from && t > 3 && o.lean > -rad(25)) from = t;
+    if (o.lean > rad(25)) return t - from;
   }
   return Infinity;
 }
 
 // ---------- the course ----------
 export type Gate = { x: number; z: number; half: number; fast: boolean };
-const SLALOM: Gate[] = Array.from({ length: 8 }, (_, i) => ({ x: 40 + i * 15, z: i % 2 ? 1.9 : -1.9, half: 1.15, fast: false }));
+const SLALOM: Gate[] = Array.from({ length: 8 }, (_, i) => ({ x: 40 + i * 15, z: (i % 2 ? 1 : -1) * 1.9, half: 1.15, fast: false }));
 export const RAMP = 175, TOP = 232, DROP = 254, FOOT = 366, LINE = 396, END = 440, MAX_GRADE = 0.36;
 const SWEEPS: Gate[] = Array.from({ length: 4 }, (_, i) => ({ x: 274 + i * 28, z: i % 2 ? 2.2 : -2.2, half: 1.4, fast: true }));
 export const GATES = [...SLALOM, ...SWEEPS];
@@ -81,7 +89,7 @@ export function bump(o: State, trunks: readonly { x: number; z: number }[]) {
     o.z = t.z + (dz < 0 ? -1 : 1) * Math.sqrt(TRUNK ** 2 - dx ** 2);
     o.v = Math.min(o.v, 2);
     o.yaw *= 0.5;
-    o.lean = o.leanRate = 0;
+    o.lean = o.leanRate = o.steer = o.steerRate = 0;
   }
 }
 const STEP = 0.25, table = [0];
@@ -90,8 +98,13 @@ export const height = (x: number) => { const i = clamp(x / STEP, 0, table.length
 
 // ---------- one bike ----------
 export type Keys = { steer: number; gas: number; brake: number };
-export type State = { x: number; z: number; yaw: number; v: number; lean: number; leanRate: number; steer: number; lift: number; liftRate: number; crank: number; rolled: number; front: number; dip: number };
-export const start = (): State => ({ x: 4, z: 0, yaw: 0, v: 0, lean: 0, leanRate: 0, steer: 0, lift: 0, liftRate: 0, crank: 0, rolled: 0, front: 0.4, dip: 0 });
+export type State = { x: number; z: number; yaw: number; v: number; lean: number; leanRate: number; steer: number; steerRate: number; lift: number; liftRate: number; crank: number; rolled: number; front: number; dip: number };
+/** An arrow key held down asks for more and more lean, full after 0.4 s; released, it lets go twice as fast. All or nothing at once would throw the bike off the path. */
+export function press(asked: number, held: number, dt: number): number {
+  const rate = (held && held * asked >= 0 ? 2.5 : 5) * dt;
+  return asked + clamp(held - asked, -rate, rate);
+}
+export const start = (): State => ({ x: 4, z: 0, yaw: 0, v: 0, lean: 0, leanRate: 0, steer: 0, steerRate: 0, lift: 0, liftRate: 0, crank: 0, rolled: 0, front: 0.4, dip: 0 });
 
 export function step(o: State, s: Spec, keys: Keys, dt: number): void {
   const slope = Math.atan(grade(o.x) * Math.cos(o.yaw)), pull = M * G * Math.sin(slope);
@@ -101,15 +114,13 @@ export function step(o: State, s: Spec, keys: Keys, dt: number): void {
   const force = keys.gas * ease * Math.min(POWER / Math.max(o.v, 0.8), Math.max(0, pull) + 20 + (45 + 110 * clamp(1 - o.v / 5)) * clamp(1 - grade(o.x) / 0.15));
   const drag = o.v > 0.02 ? ROLL + DRAG * o.v ** 2 + keys.brake * braking(s) * M : 0;
   o.v = Math.max(0, o.v + ((force - drag - pull) / M) * dt);
-  // lean follows the command as fast as the geometry lets it; how tight the bike turns then follows from the lean
-  const straighten = keys.steer ? 0 : clamp(-o.yaw * 1.6, -0.5, 0.5); // hands off: both bikes drift back to the direction of the course
-  const command = (keys.steer * MAX_LEAN + straighten) * clamp(o.v / 5);
-  const accel = s.omega ** 2 * (command - o.lean) - 2 * s.zeta * s.omega * o.leanRate;
-  o.leanRate += accel * dt;
-  o.lean += o.leanRate * dt;
-  const tightest = 1 / turnRadius(s), curve = o.v < 0.1 ? 0 : clamp((G * Math.tan(o.lean)) / o.v ** 2, -tightest, tightest);
-  o.yaw += curve * o.v * dt;
-  o.steer = Math.atan(curve * s.L * Math.cos(o.lean)) - clamp(0.012 * o.leanRate * Math.min(o.v, 6), -0.12, 0.12); // the bar first turns the other way
+  // the player asks for a lean; the rider's hands bring the bike there by turning the bar, and the turn follows from the bar alone
+  const aim = keys.steer ? 0 : clamp(-o.yaw * 0.5, -0.15, 0.15); // no key: the rider rolls out of the turn and gently looks back along the course
+  const most = Math.min(MAX_LEAN, (o.v ** 2 * 0.5) / (G * s.L)); // slower than that the bar would have to turn too far
+  const command = clamp(keys.steer * MAX_LEAN + aim, -most, most);
+  for (let i = 0; i < 2; i++) balance(o, s.bike, s.hands, o.v, command, dt / 2);
+  const tilt = Math.abs(o.lean) > 0.01 ? Math.tan(o.lean) / o.lean : 1; // the equations are for small angles: this restores tan(lean) = v² / (g · radius)
+  o.yaw += (((o.v * o.steer + s.trail * o.steerRate * clamp(o.v)) * Math.cos(s.lambda)) / s.L) * tilt * dt;
   o.x += o.v * Math.cos(o.yaw) * dt;
   o.z += o.v * Math.sin(o.yaw) * dt;
   // front wheel: held down by the weight ahead of the rear contact, lifted by the push at the rear tyre
