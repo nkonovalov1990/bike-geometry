@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { expect, it } from 'vitest';
-import { weld } from './ride';
+import { assemble, buffers, revive, weld } from './assemble';
 import { Geos } from './scene3d';
+import { ROAD } from './testing';
 
 it('welding keeps every part in place and outside out, and moving parts apart', () => {
   const root = new THREE.Group(), wheel = new THREE.Group(), mat = new THREE.MeshBasicMaterial(), part = (to: THREE.Object3D, x: number, mirror = 1) => {
@@ -20,4 +21,18 @@ it('welding keeps every part in place and outside out, and moving parts apart', 
   for (let k = 0; k < i.count; k += 3) expect(v(p, k + 1).sub(v(p, k)).cross(v(p, k + 2).sub(v(p, k))).dot(v(n, k))).toBeGreaterThan(0);
   turning[0]!.geometry.computeBoundingBox();
   expect(turning[0]!.geometry.boundingBox!.max.toArray()).toEqual([250, 50, 50]);
+});
+
+it('a bike comes through to the page whole, with its moving parts', () => {
+  for (const kind of ['own', 'ghost', 'guest'] as const) {
+    const piece = assemble({ base: ROAD, person: { height: 178 }, paint: '#2b5fd9', kind }), used = new Set<string | number>();
+    const sent = structuredClone(piece, { transfer: [...buffers(piece)] });
+    const bike = revive(sent, new Geos(), (name) => { used.add(name); return new THREE.MeshBasicMaterial(); });
+    const size = new THREE.Box3().setFromObject(bike).getSize(new THREE.Vector3());
+    expect(size.x).toBeGreaterThan(1550); // two wheels and what is between them, mm
+    expect(size.x).toBeLessThan(1800);
+    for (const name of ['turn', 'steer', 'crank', 'pedal', 'front', 'rear']) expect(bike.getObjectsByProperty('name', name).length, name).toBeGreaterThan(0);
+    expect(used.has('only')).toBe(kind !== 'own');
+    expect([...used].every((n) => n !== undefined)).toBe(true);
+  }
 });

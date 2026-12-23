@@ -341,6 +341,7 @@ function buildChain(p: Of<'chain'>, c: Ctx) {
 
 /** Bar-tape bump texture: diagonal stripes so the tape reads as a helical wrap. */
 function tapeTexture() {
+  if (typeof document === 'undefined') return new THREE.Texture(); // beside the page only the shapes are made
   const cv = document.createElement('canvas');
   cv.width = cv.height = 64;
   const x = cv.getContext('2d');
@@ -354,6 +355,12 @@ function tapeTexture() {
   const t = new THREE.CanvasTexture(cv);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
+}
+
+export function tapeMat(repeat: number) {
+  const tex = tapeTexture();
+  tex.repeat.set(repeat, 1);
+  return new THREE.MeshStandardMaterial({ color: 0x202226, roughness: 0.75, bumpMap: tex, bumpScale: 2 });
 }
 
 /** Tape/grip sleeve along a bar curve from u0 to u1 (arc-length fractions, 0.5 = centre), with an end plug. */
@@ -387,10 +394,8 @@ function buildDropBar(p: Of<'bar'>, c: Ctx, g: THREE.Group) {
   // Tape from the shoulders to the ends, a little thicker.
   const u0 = 0.5 + 75 / L, u1 = 1 - 3 / L;
   for (const s of [-1, 1]) {
-    const tex = tapeTexture();
-    tex.repeat.set(((u1 - u0) * L) / 9, 1);
-    const mat = new THREE.MeshStandardMaterial({ color: 0x202226, roughness: 0.75, bumpMap: tex, bumpScale: 2 });
-    c.textures.push(tex);
+    const mat = tapeMat(((u1 - u0) * L) / 9);
+    c.textures.push(mat.bumpMap!);
     c.owned.push(mat);
     g.add(sleeve(c, curve, s, u0, u1, 14.6, mat));
 

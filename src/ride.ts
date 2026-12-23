@@ -1,13 +1,13 @@
 // The ride: the current bike and a ghost on one course under the same commands. Loaded on first use.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Rider } from './fit';
 import { derived, points, type Base } from './geometry';
-import { buildModel, type Cockpit } from './model3d';
-import { build, cssColor, Geos, makeMats } from './scene3d';
+import type { Cockpit } from './model3d';
+import { cssColor, Geos, makeMats, tapeMat } from './scene3d';
+import { revive, weld, type Job, type Piece } from './assemble';
 import { unpack } from './body';
 import { camp } from './camp';
-import { coarse, label, pick, slim, tallFor } from './crowd';
+import { label, pick, slim, tallFor } from './crowd';
 import { Figure } from './figure';
 import { SUN, forest, photos, white } from './forest';
 import { makeLens } from './lens';
@@ -41,57 +41,36 @@ async function shape() {
   return unpack(new Int16Array(await new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()));
 }
 
-/** The 3D view builds a bike of 150 parts; here everything that moves together becomes one mesh per material. `only`: one material for all; if it takes colours from the corners, the parts are also made coarser. */
-export function weld(root: THREE.Object3D, moving: Set<THREE.Object3D>, geos: Geos, only?: THREE.Material) {
-  root.updateMatrixWorld(true);
-  const bins = new Map<string, { to: THREE.Object3D; mat: THREE.Material; cast: boolean; from: THREE.Mesh[] }>(), done: THREE.Object3D[] = [], spare = new THREE.Matrix4();
-  root.traverse((o) => {
-    if (o instanceof THREE.InstancedMesh) { // tread and chain links: plain boxes, and none on the ghost
-      if (only) return void done.push(o);
-      o.geometry.computeBoundingBox();
-      const size = o.geometry.boundingBox!.getSize(new THREE.Vector3()), mid = o.geometry.boundingBox!.getCenter(new THREE.Vector3());
-      o.geometry = geos.get(null, () => new THREE.BoxGeometry(size.x, size.y, size.z).translate(mid.x, mid.y, mid.z));
-      o.castShadow = false;
-      return;
-    }
-    if (!(o instanceof THREE.Mesh) || o instanceof THREE.SkinnedMesh || o.children.length || moving.has(o)) return;
-    let to = o.parent!;
-    while (to !== root && !moving.has(to)) to = to.parent!;
-    o.geometry.computeBoundingSphere();
-    const mat = only ?? (o.material as THREE.Material), cast = o.castShadow && o.geometry.boundingSphere!.radius > 30, id = `${to.uuid} ${mat.uuid} ${cast}`; // millimetres: bolts throw no visible shade
-    if (!bins.has(id)) bins.set(id, { to, mat, cast, from: [] });
-    bins.get(id)!.from.push(o);
-    done.push(o);
+/** `first`: your bike, the ghost and the rider it opens with. */
+export async function mountRide(container: HTMLElement, panel: HTMLElement, first: [Model, Model, Rider?]) {
+  // bikes are put together beside the page, on a few cores; the first ones before anything else
+  type Wait = { done: (p: Piece) => void; fail: (e: unknown) => void };
+  const benches = Array.from({ length: Math.min(3, Math.max(1, navigator.hardwareConcurrency - 2)) }, () => {
+    const worker = new Worker(new URL('./assemble.worker.ts', import.meta.url), { type: 'module' }), waiting: Wait[] = [];
+    worker.onmessage = (e: MessageEvent<Piece>) => waiting.shift()!.done(e.data);
+    worker.onerror = (e) => { for (const w of waiting.splice(0)) w.fail(e); };
+    return { worker, waiting };
   });
-  for (const { to, mat, cast, from } of bins.values()) {
-    const inverse = to.matrixWorld.clone().invert();
-    const m = new THREE.Mesh(geos.get(null, () => mergeGeometries(from.map((o) => {
-      const g = new THREE.BufferGeometry(), n = o.geometry.attributes.position!.count, index = o.geometry.index ? Uint32Array.from(o.geometry.index.array) : Uint32Array.from({ length: n }, (_, i) => i);
-      for (const name of ['position', 'normal']) g.setAttribute(name, o.geometry.attributes[name]!.clone());
-      g.setAttribute('uv', o.geometry.attributes.uv?.clone() ?? new THREE.BufferAttribute(new Float32Array(n * 2), 2));
-      spare.multiplyMatrices(inverse, o.matrixWorld);
-      if (spare.determinant() < 0) for (let i = 0; i < index.length; i += 3) [index[i], index[i + 1]] = [index[i + 1]!, index[i]!]; // mirrored parts keep their outside out
-      g.setIndex(new THREE.BufferAttribute(index, 1)).applyMatrix4(spare);
-      if (!only?.vertexColors) return g;
-      const mat = o.material as THREE.MeshStandardMaterial, light = mat.name === 'spoke' ? g : coarse(g, 9), color = new Float32Array(light.attributes.position!.count * 3);
-      for (let i = 0; i < color.length; i += 3) mat.color.toArray(color, i);
-      return light.setAttribute('color', new THREE.BufferAttribute(color, 3));
-    }))), mat);
-    m.castShadow = cast;
-    m.receiveShadow = true;
-    to.add(m);
+  const early = new Map<string, Promise<Piece>>();
+  const job = (m: Model, person: Rider, kind: Job['kind']): Job => ({ base: m.base, person, cockpit: m.cockpit, paint: m.paint, kind });
+  function order(m: Model, person: Rider, kind: Job['kind']) {
+    const what = job(m, person, kind), id = JSON.stringify(what), ready = early.get(id);
+    if (early.delete(id)) return ready!;
+    const { worker, waiting } = benches.reduce((a, b) => (b.waiting.length < a.waiting.length ? b : a));
+    const piece = new Promise<Piece>((done, fail) => { waiting.push({ done, fail }); worker.postMessage(what); });
+    piece.catch(() => {}); // reported where it is awaited
+    return piece;
   }
-  for (const o of done) o.removeFromParent();
-}
-
-export async function mountRide(container: HTMLElement, panel: HTMLElement) {
+  const CROWD = [0, 0, 0, 1, 1, 2, 2], [mine, rival, person = { height: 178 }] = first;
+  for (const [m, kind] of [[mine, 'own'], [rival, 'ghost']] as const) early.set(JSON.stringify(job(m, person, kind)), order(m, person, kind));
+  const who = pick(CROWD.length, mine.name), guests = who.map((m) => order(m, { height: tallFor(m) }, 'guest'));
   const { photo, loaded } = photos(), files = Promise.all([shape(), loaded]);
   files.catch(() => {}); // reported where they are awaited
   // ---------- scene ----------
-  container.innerHTML = `<div class="ride-view"><p>Загрузка поездки…</p></div><div class="ride-foot"><p aria-live="polite" data-v="stage"></p><div><i></i></div><button type="button" class="btn" data-go="park">В байк-парк</button><button type="button" class="btn" data-go="again">Заново</button></div>
+  container.innerHTML = `<div class="ride-view"><p>Загрузка поездки…</p></div><div class="ride-foot"><p aria-live="polite" data-v="stage"></p><div><i></i></div><button type="button" class="btn" data-go="park" disabled>В байк-парк</button><button type="button" class="btn" data-go="again">Заново</button></div>
       <div class="ride-touch">${([['left', 'Влево'], ['right', 'Вправо'], ['down', 'Тормоз'], ['up', 'Газ'], ['trick', 'Без рук']] as const).map(([k, t]) => `<button type="button" data-k="${k}">${t}</button>`).join('')}</div>`;
   panel.innerHTML = PANEL;
-  const view = container.querySelector<HTMLElement>('.ride-view')!, again = container.querySelector<HTMLElement>('[data-go="again"]')!, hop = container.querySelector<HTMLElement>('[data-go="park"]')!, bar = container.querySelector<HTMLElement>('.ride-foot i')!;
+  const view = container.querySelector<HTMLElement>('.ride-view')!, again = container.querySelector<HTMLElement>('[data-go="again"]')!, hop = container.querySelector<HTMLButtonElement>('[data-go="park"]')!, bar = container.querySelector<HTMLElement>('.ride-foot i')!;
   const now = panel.querySelector<HTMLElement>('.ride-now')!, result = panel.querySelector<HTMLElement>('.ride-result')!;
   const cells = new Map([...container.querySelectorAll<HTMLElement>('[data-v]'), ...panel.querySelectorAll<HTMLElement>('[data-v]')].map((e) => [e.dataset.v!, e]));
   const renderer = new THREE.WebGLRenderer({ antialias: false }); // the lens smooths edges itself
@@ -151,8 +130,6 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
   }
 
   // ---------- bikes ----------
-  const STEERED = /^(fork|frontWheel|discFront|caliperFront|bar$|stem|spacer|steerer|topCap)/, CRANK = /^(chainring|crank|pedal)/, REAR = /^(rearWheel|discRear|cog)/;
-
   // cloth: knitted loops 2 mm apart and the soft light of fibres at the edges; skin glows red there instead
   const loops = document.createElement('canvas'), pen = loops.getContext('2d')!;
   loops.width = loops.height = 256;
@@ -166,22 +143,19 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
 
   const smooth = { bumpMap: weave, bumpScale: 0, sheen: 1e-4 }; // skin and shoes: nothing to see, but one shader for the whole rider
 
-  let own = new Geos(); // discs, rings and tyres that both bikes have in common
-  const theirs = new Geos(); // and all the others
   const coat = new THREE.MeshStandardMaterial({ map: white, vertexColors: true, roughness: 0.5, metalness: 0.15, side: THREE.DoubleSide, shadowSide: THREE.BackSide }); // the same shader as the camp
   /** The site's 3D model, regrouped so that wheels, cranks and bar can move. */
   class Ride {
     root = new THREE.Group();
     private tilt = new THREE.Group();
     private roll = new THREE.Group();
-    private steer = new THREE.Group();
-    private turn = new THREE.Group();
-    private crank = new THREE.Group();
+    private turn: THREE.Object3D;
+    private crank: THREE.Object3D;
     private pedals: THREE.Object3D[] = [];
     private front: THREE.Object3D[] = [];
     private rear: THREE.Object3D[] = [];
     private axis: THREE.Vector3;
-    private geos: Geos;
+    private geos = new Geos();
     private mats = makeMats();
     private cloth: THREE.Material[] = [];
     private textures: THREE.Texture[] = [];
@@ -202,8 +176,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
     private accent: THREE.MeshStandardMaterial; // trim in the frame's colour
     private name?: THREE.Sprite;
     /** `guest`: one of the others in the park, a light model with its bike's name above. */
-    constructor(public model: Model, ghost: boolean, guest?: { height: number; jersey: string }) {
-      this.geos = guest ? theirs : own;
+    constructor(public model: Model, piece: Piece, ghost: boolean, guest?: { height: number; jersey: string }) {
       const base: Base = model.base, p = points(base), a = (base.headAngle * Math.PI) / 180;
       const person: Rider = guest ? { height: guest.height } : rider;
       this.spec = guest ? { ...me.spec, L: derived(base).wheelbase / 1000 } : spec(base, boost, person, model.cockpit); // guests are led along their lane and need no balance
@@ -217,20 +190,18 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
         if (m !== mats.frame) m.color?.set(cssColor('--hot', '#e8430a'));
         Object.assign(m, { transparent: true, opacity: 0.42, metalness: 0 });
       }
-      const body = new THREE.Group(), fork = new THREE.Group();
-      fork.position.set(p.htTop.x, p.htTop.y, 0);
-      this.steer.position.set(-p.htTop.x, -p.htTop.y, 0);
-      this.turn.add(this.steer);
-      fork.add(this.turn);
-      for (const part of buildModel(base, person, model.cockpit)) {
-        const o: THREE.Object3D = build(part, { geos: this.geos, mats, owned: this.cloth, textures: this.textures });
-        if (STEERED.test(part.id)) this.steer.add(o);
-        else if (CRANK.test(part.id)) this.crank.add(o);
-        else body.add(o);
-        if (/^pedal[RL]/.test(part.id)) this.pedals.push(o);
-        if (/^(frontWheel|discFront)/.test(part.id)) this.front.push(o);
-        if (REAR.test(part.id)) this.rear.push(o);
-      }
+      const only = ghost ? mats.frame : guest ? coat : undefined, bike = revive(piece, this.geos, (name) => {
+        if (name === 'only') return only!;
+        if (typeof name === 'string') return mats[name as keyof typeof mats];
+        const tape = tapeMat(name);
+        this.cloth.push(tape);
+        this.textures.push(tape.bumpMap!);
+        return tape;
+      });
+      this.turn = bike.getObjectByName('turn')!;
+      this.crank = bike.getObjectByName('crank')!;
+      const all = (name: string) => bike.getObjectsByProperty('name', name);
+      this.pedals = all('pedal'); this.front = all('front'); this.rear = all('rear');
       if (ghost) for (const m of this.cloth) Object.assign(m, { transparent: true, opacity: 0.42 }); // bar tape
       const tone = (name: string, roughness = 0.85, more: THREE.MeshPhysicalMaterialParameters = {}) => {
         const m = ghost || guest ? new THREE.MeshStandardMaterial({ roughness }) : new THREE.MeshPhysicalMaterial({ roughness, ...smooth, ...more });
@@ -246,14 +217,14 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
       const inner = (this.inner = new THREE.Group()); // rear contact point at the origin, metres
       inner.scale.setScalar(0.001);
       inner.position.set(-p.rearAxle.x / 1000, -p.groundY / 1000, 0);
-      inner.add(body, fork, this.crank, this.figure.group);
+      inner.add(bike, this.figure.group);
       this.roll.add(inner);
       this.tilt.add(this.roll);
       this.root.add(this.tilt);
       scene.add(this.root);
-      const moving = new Set<THREE.Object3D>([inner, body, fork, this.steer, this.crank, ...this.pedals, ...this.front, ...this.rear]);
+      const moving = new Set<THREE.Object3D>();
       this.figure.group.traverse((o) => { if (!(o instanceof THREE.Mesh)) moving.add(o); });
-      weld(this.root, moving, this.geos, ghost ? mats.frame : guest ? coat : undefined);
+      weld(this.figure.group, moving, this.geos, only);
       if (guest) this.root.add((this.name = label(model.name)));
       if (!ghost) return;
       const veil = new THREE.MeshBasicMaterial({ transparent: true, colorWrite: false }), solid: THREE.Mesh[] = []; // depth first: the ghost shows its outside only
@@ -360,30 +331,30 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
 
   // ---------- state ----------
   let boost = 1.8, rider: Rider = { height: 178 }; // one person on both bikes, so only the frames differ
-  let me!: Ride, ghost!: Ride, key = '';
+  let me!: Ride, ghost!: Ride, chosen!: Model, key = '';
   let finished = false;
   const keys = { left: false, right: false, up: false, down: false, trick: false };
-  let frameId = 0, wanted = false, prepared = false, ready = false;
+  let frameId = 0, wanted = false, started = false, prepared = false, ready = false;
 
   // ---------- the park ----------
   type Guest = { bike: Ride; at: Other; body: { x: number; z: number; r: number; soft: boolean } };
   const crowd: Guest[] = [];
-  let who: ReturnType<typeof pick> = [], jumped: Jump | undefined, best: Jump | undefined, since = 9; // seconds since the last landing
+  let jumped: Jump | undefined, best: Jump | undefined, since = 9; // seconds since the last landing
   let carried = { left: false, right: false, up: false, down: false }; // keys held since before the take-off: they are riding, not a trick
   const others: Other[] = [];
   const things: { x: number; z: number; r: number; soft?: boolean }[] = [...SOLID];
-  const CROWD = [0, 0, 0, 1, 1, 2, 2], JERSEYS = ['#d8352f', '#e0a020', '#2b5fd9', '#3f8f4f', '#f0ede4', '#7a4fc9', '#148a8a'];
-  function gather(from: number, to: number) {
-    who.slice(from, to).forEach((m, n) => {
-      const i = from + n;
-      const on = CROWD[i]!, k = i - CROWD.indexOf(on), bike = new Ride(m, false, { height: tallFor(m), jersey: JERSEYS[i]! });
-      const at = other(bike.spec.L, on, ((k + 0.4 * on) * lap(LANES[on]!)) / CROWD.filter((n) => n === on).length, 9.4 + (i % 4) * 0.2), body = { x: 0, z: 0, r: 0.75, soft: true };
-      bike.state = at.o;
-      bike.free = true;
-      things.push(body);
-      crowd.push({ bike, at, body });
-      others.push(at);
-    });
+  const JERSEYS = ['#d8352f', '#e0a020', '#2b5fd9', '#3f8f4f', '#f0ede4', '#7a4fc9', '#148a8a'];
+  function gather(i: number, piece: Piece) {
+    const m = who[i]!, on = CROWD[i]!, k = i - CROWD.indexOf(on), bike = new Ride(m, piece, false, { height: tallFor(m), jersey: JERSEYS[i]! });
+    const at = other(bike.spec.L, on, ((k + 0.4 * on) * lap(LANES[on]!)) / CROWD.filter((n) => n === on).length, 9.4 + (i % 4) * 0.2), body = { x: 0, z: 0, r: 0.75, soft: true };
+    bike.state = at.o;
+    bike.free = true;
+    things.push(body);
+    crowd.push({ bike, at, body });
+    others.push(at);
+    return bike;
+  }
+  function names() {
     panel.querySelector('.ride-park ul')!.replaceChildren(...who.map((m) => { const li = document.createElement('li'), dot = document.createElement('i'); dot.style.background = m.paint; li.append(dot, m.name); return li; }));
   }
   /** Through the gate, or straight there by the button. */
@@ -643,29 +614,44 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
   const stir = () => { touched = performance.now(); };
   for (const e of ['pointermove', 'pointerdown', 'wheel', 'keydown']) document.addEventListener(e, stir, { passive: true });
   const breath = async () => { do await turn(wanted ? 0 : 20); while (!wanted && performance.now() - touched < 500); };
-  /** The others and all shaders are built, and everything along the course goes to the graphics card now, not on first sight. */
-  async function prepare(b: Model) {
-    await breath();
-    if (!ghost) { ghost = new Ride(b, true); restart(); } // unless another bike was chosen meanwhile
-    await breath();
-    gather(0, 1); // with the first of them every kind of material is there
-    await breath();
-    void lens.compile(); // most shaders are built beside the page while the others are put together
-    for (let i = 1; i < who.length; i++) { await breath(); gather(i, i + 1); }
-    await lens.compile();
-    const all: THREE.Object3D[] = [], was: [THREE.Object3D, boolean, boolean][] = [];
-    scene.traverse((o) => { was.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; if ('material' in o) all.push(o); });
+  /** Sends what is new to the graphics card now, not on first sight. */
+  async function warm(root: THREE.Object3D, size: number) {
+    const all: THREE.Object3D[] = [];
+    root.traverse((o) => { if ('material' in o) all.push(o); });
     sun.layers.enable(1);
-    camera.layers.set(1); // sees only the part whose turn it is
     while (all.length) {
       await breath();
-      const part = all.splice(0, wanted ? all.length : 25);
+      const part = all.splice(0, wanted && !ready ? all.length : size), was: [THREE.Object3D, boolean, boolean][] = [];
+      root.traverse((o) => { was.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
       for (const o of part) o.layers.enable(1);
-      lens.render();
+      camera.layers.set(1); // sees only the part whose turn it is
+      if (ready) lens.warm(); else lens.render();
+      camera.layers.set(0);
       for (const o of part) o.layers.disable(1);
+      for (const [o, visible, culled] of was) { o.visible = visible; o.frustumCulled = culled; }
     }
-    camera.layers.set(0);
-    for (const [o, visible, culled] of was) { o.visible = visible; o.frustumCulled = culled; }
+  }
+  /** All shaders are built and the course is ready to ride; with the first of the others every kind of material is there. */
+  async function prepare() {
+    names();
+    await breath();
+    gather(0, await guests[0]!);
+    await breath();
+    await lens.compile();
+    await warm(scene, 25);
+  }
+  /** The rest of the others come while you ride: the park is a minute away. */
+  async function fill() {
+    for (let i = 1; i < who.length; i++) {
+      const piece = await guests[i]!;
+      await breath();
+      if (frameId) await turn(60); // a few whole frames between two of them
+      const { root } = gather(i, piece);
+      root.visible = false;
+      await breath();
+      await warm(root, 25);
+    }
+    hop.disabled = false;
     for (const e of ['pointermove', 'pointerdown', 'wheel', 'keydown']) document.removeEventListener(e, stir);
   }
   /** The sharpness this card can hold is chosen, for the whole ride. */
@@ -690,17 +676,26 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
   }
 
   /** Builds both bikes anew and starts over. */
-  function rebuild(a: Model, b: Model) {
-    own = new Geos();
+  let latest: Promise<void> | undefined, count = 0, building = false;
+  const rebuild = (a: Model, b: Model) => (latest = renew(a, b));
+  async function renew(a: Model, b: Model) {
+    building = true;
+    const mine = ++count;
+    const [one, two] = await Promise.all([order(a, rider, 'own'), order(b, rider, 'ghost')]);
+    if (mine !== count) return latest; // another bike was chosen meanwhile
+    building = false;
     const park = me?.free;
-    me?.dispose(); ghost?.dispose(); // the ghost may not be there yet
-    me = new Ride(a, false);
+    me?.dispose(); ghost?.dispose();
+    me = new Ride(a, one, false);
+    me.paint(chosen.paint);
+    me.model = chosen;
     me.free = !!park;
-    ghost = new Ride(b, true);
+    ghost = new Ride(b, two, true);
     restart();
+    begin();
   }
   function begin() {
-    if (!prepared || !wanted) return;
+    if (!prepared || !wanted || building) return;
     if (!ready) {
       prime();
       restart();
@@ -709,8 +704,15 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
     }
     go();
   }
+  /** Before the start it is said in place of the ride; later the bikes stay as they were. */
+  function failed(e: unknown) {
+    console.error(e);
+    building = false;
+    const p = view.querySelector('p');
+    if (p) p.textContent = 'Не удалось загрузить поездку';
+  }
   const go = () => { if (!frameId) { last = 0; frameId = requestAnimationFrame(frame); } };
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (!ghost) return theme(); rebuild(me.model, ghost.model); theme(); });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { theme(); if (ghost) rebuild(me.model, ghost.model).catch(failed); });
 
   await turn();
   theme();
@@ -722,20 +724,18 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
   return {
     /** Shows the ride, or only prepares it if `quiet`; a changed frame, cockpit, rider or ghost starts it over, a new colour does not. */
     set(a: Model, b: Model, r?: Rider, quiet = false) {
+      chosen = a;
       const next = JSON.stringify([a.name, a.base, a.cockpit, b.name, b.base, r]);
       if (next !== key) {
         key = next;
         rider = r ?? { height: 178 };
-        if (me) rebuild(a, b);
-        else {
-          own = new Geos();
-          me = new Ride(a, false);
-          gates();
-          who = pick(CROWD.length, a.name);
-          prepare(b).then(() => { prepared = true; begin(); });
-        }
-      } else me.paint(a.paint);
-      me.model = a;
+        const made = rebuild(a, b);
+        if (!started) {
+          started = true;
+          made.then(prepare).then(() => { prepared = true; begin(); return fill(); }).catch(failed);
+        } else made.catch(failed);
+      } else me?.paint(a.paint);
+      if (me) me.model = a;
       if (quiet) return;
       wanted = true;
       begin();

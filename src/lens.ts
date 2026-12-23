@@ -89,6 +89,8 @@ void main() {
       renderer.setRenderTarget(null);
       await Promise.all(all);
     },
+    /** Draws beside the screen, for what the graphics card has not met yet. */
+    warm() { renderer.setRenderTarget(full); renderer.render(scene, camera); renderer.setRenderTarget(null); },
     render() {
       renderer.setRenderTarget(full);
       renderer.render(scene, camera);

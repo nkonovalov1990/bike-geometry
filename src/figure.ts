@@ -31,9 +31,10 @@ type Shape = (u: number, v: number, out: THREE.Vector3) => void; // u around, v 
 const skinOf = (f: Shape, around = 28, along = 24) => new ParametricGeometry(f, around, along);
 export type Mats = Record<'skin' | 'top' | 'shorts' | 'shoe' | 'accent' | 'hair' | 'lens', THREE.Material>;
 type Limbs = { side: number; leg: THREE.Bone[]; arm: THREE.Bone[]; foot: THREE.Group; hand: THREE.Group };
+const SHAPES: THREE.BufferGeometry[] = [];
 export class Figure {
   group = new THREE.Group();
-  private geos: THREE.BufferGeometry[] = [];
+  private made = 0;
   private limbs: Limbs[];
   private head: THREE.Bone;
   private trunk: THREE.Bone;
@@ -79,25 +80,25 @@ export class Figure {
       return { side, foot, hand: this.glove(side, k), leg: side > 0 ? [thighR, calfR] : [thighL, calfL], arm: side > 0 ? [upperR, foreR] : [upperL, foreL] };
     });
   }
-  private add(to: THREE.Object3D, g: THREE.BufferGeometry, mat: keyof Mats) {
-    const m = new THREE.Mesh(g, this.m[mat]);
+  /** The shapes are the same for everyone: made once, in this order. */
+  private add(to: THREE.Object3D, make: () => THREE.BufferGeometry, mat: keyof Mats) {
+    const m = new THREE.Mesh((SHAPES[this.made++] ??= make()), this.m[mat]);
     m.castShadow = true;
-    this.geos.push(g);
     to.add(m);
     return m;
   }
   /** What the sculpted head wears besides the helmet: glasses, straps, the dial of the retention. */
   private face() {
-    this.add(this.head, skinOf((u, v, out) => { // a wraparound lens, cut out over the nose
+    this.add(this.head, () => skinOf((u, v, out) => { // a wraparound lens, cut out over the nose
       const q = (u - 0.5) * 2, a = q * 1.3, nose = Math.exp(-((q / 0.13) ** 2)), low = -34 + 13 * q * q + 20 * nose, y = 14 + (low - 14) * (1 - v), bulge = 1 + 0.05 * Math.cos((v - 0.5) * 2.6);
       out.set(4 + Math.cos(a) * 98 * bulge, y, -Math.sin(a) * 79 * bulge);
     }, 48, 10), 'lens');
-    this.add(this.head, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 15 }, (_, i) => { const a = (i / 14 - 0.5) * 2.7; return V(4 + Math.cos(a) * 103, 15, -Math.sin(a) * 82); })), 40, 2.6, 6), 'shoe');
+    this.add(this.head, () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 15 }, (_, i) => { const a = (i / 14 - 0.5) * 2.7; return V(4 + Math.cos(a) * 103, 15, -Math.sin(a) * 82); })), 40, 2.6, 6), 'shoe');
     for (const s of [-1, 1]) {
-      this.add(this.head, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(24, 8, s * 82), V(-10, 8, s * 82), V(-34, -4, s * 76)]), 10, 2.6, 6), 'shoe'); // temple
-      for (const x of [36, -34]) this.add(this.head, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(x, 26, s * 80), V(x * 0.6 + 6, -36, s * 72), V(22, -82, s * 45), V(30, -108, s * 12), V(30, -110, 0)]), 24, 3, 6), 'shoe'); // straps
+      this.add(this.head, () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(24, 8, s * 82), V(-10, 8, s * 82), V(-34, -4, s * 76)]), 10, 2.6, 6), 'shoe'); // temple
+      for (const x of [36, -34]) this.add(this.head, () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(x, 26, s * 80), V(x * 0.6 + 6, -36, s * 72), V(22, -82, s * 45), V(30, -108, s * 12), V(30, -110, 0)]), 24, 3, 6), 'shoe'); // straps
     }
-    const dial = this.add(this.head, new THREE.CylinderGeometry(12, 12, 10, 18).rotateZ(Math.PI / 2), 'shoe');
+    const dial = this.add(this.head, () => new THREE.CylinderGeometry(12, 12, 10, 18).rotateZ(Math.PI / 2), 'shoe');
     dial.position.set(-114, 2, 0);
   }
   /** A shoe around the ankle's column, ball of the foot over the pedal axle at the origin. */
@@ -107,16 +108,17 @@ export class Figure {
       const t = a + (b - a) * v, [w, top] = curve(body, t) as [number, number], end = Math.min(1, Math.sqrt(Math.max(0, 1 - (2 * t - 1) ** 10))), c = u * TAU, y1 = high(top) + more, x = Math.sin(c), y = Math.cos(c);
       out.set(-140 + 272 * t, (low + y1) / 2 + ((y1 - low) / 2) * Math.sign(y) * Math.abs(y) ** 0.8 * end, Math.sign(x) * Math.abs(x) ** 0.8 * (w + more) * end);
     }, 28, 26);
-    this.add(foot, last(12, (y) => y, 0), 'shoe');
-    this.add(foot, last(7, () => 20, 3), 'top'); // sole
-    for (const t of [0.5, 0.66]) this.add(foot, last(20, (y) => y, 2.5, t, t + 0.07), 'accent'); // straps
+    this.add(foot, () => last(12, (y) => y, 0), 'shoe');
+    this.add(foot, () => last(7, () => 20, 3), 'top'); // sole
+    for (const t of [0.5, 0.66]) this.add(foot, () => last(20, (y) => y, 2.5, t, t + 0.07), 'accent'); // straps
   }
   /** A gloved hand closed around a grip; the grip's axis is z. */
   private glove(side: number, k: number) {
     const finger = (z: number, r: number, reach: number) => new THREE.TorusGeometry(25, r, 8, 14, reach).rotateZ(2.5 - reach).translate(0, 0, z), g = new THREE.Group();
-    const whole = [...[-30, -11, 8, 26].map((z, i) => finger(z, [9, 10, 10, 8.5][i]!, 3.9)), new THREE.SphereGeometry(1, 16, 12).scale(34, 15, 42).rotateZ(0.5).translate(-14, 27, 0), new THREE.CapsuleGeometry(10, 34, 4, 10).rotateX(1.2).rotateZ(0.9).translate(-24, 2, -side * 34)];
-    this.add(g, mergeGeometries(whole.map((x) => x.toNonIndexed())), 'shoe');
-    for (const x of whole) x.dispose();
+    this.add(g, () => {
+      const whole = [...[-30, -11, 8, 26].map((z, i) => finger(z, [9, 10, 10, 8.5][i]!, 3.9)), new THREE.SphereGeometry(1, 16, 12).scale(34, 15, 42).rotateZ(0.5).translate(-14, 27, 0), new THREE.CapsuleGeometry(10, 34, 4, 10).rotateX(1.2).rotateZ(0.9).translate(-24, 2, -side * 34)];
+      return mergeGeometries(whole.map((x) => x.toNonIndexed()));
+    }, 'shoe');
     g.scale.setScalar(k);
     this.group.add(g);
     return g;
@@ -186,5 +188,5 @@ export class Figure {
     const dx = hand.x - at.x, dy = hand.y - at.y, reach = Math.min(Math.hypot(dx, dy), torso + arm - 1), a = Math.atan2(dy, dx) + Math.acos(Math.min(1, Math.max(-1, (torso ** 2 + reach ** 2 - arm ** 2) / (2 * torso * reach))));
     return { hip: at, shoulder: { x: at.x + torso * Math.cos(a), y: at.y + torso * Math.sin(a) }, hand };
   }
-  dispose() { for (const g of this.geos) g.dispose(); this.skeleton.dispose(); }
+  dispose() { this.skeleton.dispose(); }
 }

@@ -58,9 +58,11 @@ const stage = $('.stage'), art = $<SVGSVGElement>('#art');
 let scene: ReturnType<typeof mount> | undefined;
 let artKey = '', modelKey = '';
 let ride: Awaited<ReturnType<typeof mountRide>> | undefined;
+// the bike you compare with is the ghost; without one, a long cargo bike shows the difference best
+const rideWith = (): Parameters<typeof mountRide>[2] => [cur, MODELS[vs ?? MODELS.findIndex((m) => m.name === 'Surly Big Dummy L' && !same(m.base, cur.base))] ?? MODELS[0]!, rider];
 function setRide(quiet = false) {
-  // the bike you compare with is the ghost; without one, a long cargo bike shows the difference best
-  ride!.set(cur, MODELS[vs ?? MODELS.findIndex((m) => m.name === 'Surly Big Dummy L' && !same(m.base, cur.base))] ?? MODELS[0]!, rider, quiet);
+  const [a, b, r] = rideWith();
+  ride!.set(a, b, r, quiet);
 }
 function drawStage() {
   if (view !== 'ride') ride?.pause();
@@ -108,7 +110,7 @@ function loadRide() {
     box.textContent = 'Загрузка поездки…';
     try {
       const { mountRide } = await import('./ride');
-      ride = await mountRide(box, $('#ride-panel'));
+      ride = await mountRide(box, $('#ride-panel'), rideWith());
       pickBy($('#ride-panel .rival'), 'vs', $('#compare'));
       if (view === 'ride') drawStage(); else setRide(true);
     } catch {

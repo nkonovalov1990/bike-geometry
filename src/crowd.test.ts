@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { expect, it } from 'vitest';
-import { coarse, pick, tallFor } from './crowd';
+import { coarse } from './coarse';
+import { pick, tallFor } from './crowd';
 
 it('the crowd rides seven different bikes of several brands, never yours', () => {
   let seed = 1;
