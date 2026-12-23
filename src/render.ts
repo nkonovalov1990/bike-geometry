@@ -43,6 +43,8 @@ export function render(svg: SVGSVGElement, b: Base, warn: ReadonlySet<FieldKey> 
   const frontEdge = { x: p.frontAxle.x + Rf, y: p.frontAxle.y };
   const hta = -b.headAngle;
   const sta = 180 - b.seatAngle;
+  const angleY = p.topTubeJoint.y - 40, free = 0.65 * p.standoverTop.y; // a low top tube brings its angle down to the standover label
+  const standoverY = Math.abs(free - angleY) < 55 ? angleY - 55 : free;
   svg.innerHTML = [
     line(ground(minX), ground(maxX), 'ground'),
     wheel(p.rearAxle, b.rimRear, b.tireRear),
@@ -69,7 +71,7 @@ export function render(svg: SVGSVGElement, b: Base, warn: ReadonlySet<FieldKey> 
     dim({ x: 40, y: p.groundY }, { x: 40, y: 0 }, `BB Height ${num(d.bbHeight)}`, { x: 60, y: p.groundY / 2 }, 'start', 'bbHeight'),
     ext(p.rearAxle, { x: p.rearAxle.x + 170, y: p.rearAxle.y }), arc(p.rearAxle, 130, 0, -d.chainstayAngle), (() => { const csAt = polar(p.rearAxle, 200, -d.chainstayAngle); return text({ x: csAt.x, y: csAt.y - 45 }, `${num(d.chainstayAngle)}°`, 'middle', 'chainstayAngle'); })(),
     ext(p.topTubeJoint, { x: p.topTubeJoint.x + 170, y: p.topTubeJoint.y }), arc(p.topTubeJoint, 120, 0, d.topTubeAngle), (() => { const ttAt = polar(p.topTubeJoint, 160, 0); return text({ x: ttAt.x, y: ttAt.y - 40 }, `${num(d.topTubeAngle)}°`, 'middle', 'topTubeAngle'); })(),
-    dim(ground(0), p.standoverTop, `Standover ${num(d.standover)}`, { x: 20, y: 0.65 * p.standoverTop.y }, 'start', 'standover'),
+    dim(ground(0), p.standoverTop, `Standover ${num(d.standover)}`, { x: 20, y: standoverY }, 'start', 'standover'),
     dim({ x: p.rearAxle.x, y: wbY }, { x: p.frontAxle.x, y: wbY }, `Wheelbase ${num(d.wheelbase)}`, { x: d.wheelbase / 2 + p.rearAxle.x, y: wbY + 15 }, 'middle', 'wheelbase'),
     dim({ x: rearEdge.x, y: tlY }, { x: frontEdge.x, y: tlY }, `Length ${num(d.totalLength)}`, { x: (rearEdge.x + frontEdge.x) / 2, y: tlY + 15 }, 'middle', 'totalLength'),
     '</g>',

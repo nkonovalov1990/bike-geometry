@@ -1,4 +1,5 @@
-import { BASE_KEYS, DEFAULTS, MODELS, RIM_SIZES, isFieldKey, isValid, type Base, type FieldKey } from './geometry';
+import { MODELS } from './catalog';
+import { BASE_KEYS, DEFAULTS, RIM_SIZES, isFieldKey, isValid, type Base, type FieldKey } from './geometry';
 import { riderFrom, type Rider } from './fit';
 import { BAR_LIMITS, BAR_PRESETS, BAR_STYLES, COCKPIT_LIMITS, DEFAULT_COCKPIT, type BarDims, type Cockpit } from './model3d';
 import type { Align } from './render';

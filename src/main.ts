@@ -1,11 +1,13 @@
 import './style.css';
-import { ANGLE_KEYS, BASE_KEYS, MODELS, RIM_SIZES, field, modelIndex, points, type Base, type FieldKey, type Pt } from './geometry';
+import { MODELS, PAINTS, modelIndex } from './catalog';
+import { ANGLE_KEYS, BASE_KEYS, RIM_SIZES, field, points, type Base, type FieldKey, type Pt } from './geometry';
 import { conflicts, isFitKey, scaledRange, type BikeType, type Rider } from './fit';
 import { HELP, helpHtml } from './help';
 import { BAR_LIMITS, BAR_PRESETS, BAR_STYLES, COCKPIT_LIMITS, DEFAULT_COCKPIT, buildModel, type BarDims, type BarStyle, type Cockpit } from './model3d';
 import { ARCHETYPES, metrics, nearest, scalePos, toeClearance, type MetricKey } from './character';
 import { type Align, alignShift, ghost, highlight, render } from './render';
 import { randomBike } from './random';
+import { type Hit, search } from './search';
 import { solve } from './solver';
 import { decode, encode } from './url';
 import type { mount } from './scene3d';
@@ -16,11 +18,9 @@ const ru = (n: number, digits = 0) => n.toLocaleString('ru-RU', { maximumFractio
 
 // ---------- state ----------
 type Snap = { base: Base; cockpit: Cockpit; paint: string; name: string; ref: Base };
-const MODEL_PAINT = ['#2b5fd9', '#b8877c', '#d8352f', '#8fa398'];
-const NAMES = MODELS.map((m) => m.name.replace(' · ', ' '));
 const init = decode(location.hash);
 const known = modelIndex(init.base);
-let cur: Snap = { base: init.base, cockpit: init.cockpit ?? DEFAULT_COCKPIT, paint: init.color ?? MODEL_PAINT[known] ?? '#2b5fd9', name: NAMES[known] ?? 'Свой велосипед', ref: init.base };
+let cur: Snap = { base: init.base, cockpit: init.cockpit ?? DEFAULT_COCKPIT, paint: init.color ?? MODELS[known]?.paint ?? '#2b5fd9', name: MODELS[known]?.name ?? 'Свой велосипед', ref: init.base };
 const locks = init.locks;
 let rider: Rider | undefined = init.rider;
 let view: '2d' | '3d' = init.view ?? '2d';
@@ -30,7 +30,6 @@ let geoView: 'table' | 'edit' = 'table'; // the frame tab while comparing
 let tab = 'geo';
 let group = 'pos';
 let active: FieldKey | null = null;
-let charView: 'scales' | 'radar' = 'scales';
 const same = (a: Base, b: Base) => BASE_KEYS.every((k) => Math.abs(a[k] - b[k]) < 1e-6);
 // Undo steps. `locks` is set only when the whole bike is replaced, because that also clears the locks.
 type Step = { snap: Snap; rider: Rider | undefined; locks?: FieldKey[] };
@@ -197,7 +196,7 @@ function buildPanel() {
   panel.replaceChildren();
   context.hidden = tab === 'char';
   if (tab === 'geo' && vs !== undefined) {
-    panel.append(html('vs-head', `<p><i></i>${cur.name}</p><p><i class="dash"></i>${NAMES[vs]}</p><div class="align"><span id="align-label">Выровнять по</span><div class="seg" role="group" aria-labelledby="align-label">${([['bb', 'каретке'], ['ground', 'земле'], ['axles', 'осям']] as const).map(([v, t]) => `<button type="button" data-align="${v}" aria-pressed="${v === align}"${v === 'axles' ? ' title="Задние оси в одной точке"' : ''}>${t}</button>`).join('')}</div></div><div class="seg" role="group" aria-label="Вид раздела">${(['table', 'edit'] as const).map((v) => `<button type="button" data-geo="${v}" aria-pressed="${v === geoView}">${v === 'table' ? 'Сравнение' : 'Правка'}</button>`).join('')}</div>`));
+    panel.append(html('vs-head', `<p><i></i>${cur.name}</p><p><i class="dash"></i>${MODELS[vs]!.name}</p><div class="align"><span id="align-label">Выровнять по</span><div class="seg" role="group" aria-labelledby="align-label">${([['bb', 'каретке'], ['ground', 'земле'], ['axles', 'осям']] as const).map(([v, t]) => `<button type="button" data-align="${v}" aria-pressed="${v === align}"${v === 'axles' ? ' title="Задние оси в одной точке"' : ''}>${t}</button>`).join('')}</div></div><div class="seg" role="group" aria-label="Вид раздела">${(['table', 'edit'] as const).map((v) => `<button type="button" data-geo="${v}" aria-pressed="${v === geoView}">${v === 'table' ? 'Сравнение' : 'Правка'}</button>`).join('')}</div>`));
     if (geoView === 'table') { const box = html('', ''); panel.append(box); cells.push(() => drawTable(box, vs!)); return; }
   }
   if (tab === 'geo') {
@@ -244,12 +243,14 @@ function buildPanel() {
 
 /** Both bikes side by side; the difference is the second one relative to the first, of the numbers as shown. */
 function drawTable(box: HTMLElement, i: number) {
-  const other = MODELS[i]!.base, brand = NAMES[i]!.split(' ')[0]!, own = cur.name.split(' ')[0]!;
+  const model = MODELS[i]!, other = model.base, mine = MODELS.find((m) => m.name === cur.name), brand = (n: string) => n.split(' ')[0]!;
+  // Column heads: sizes of one bike, otherwise brands, and for one brand "yours" against the second; full names are in the legend above.
+  const heads = mine?.bike === model.bike ? [mine.size, model.size] : brand(cur.name) === brand(model.name) ? ['Ваш', 'Второй'] : [brand(cur.name), brand(model.name)];
   const line = (k: FieldKey) => {
     const d = ANGLE_KEYS.has(k) ? 1 : 0, [a, b] = [cur.base, other].map((x) => +field(x, k).toFixed(d)) as [number, number], diff = +(b - a).toFixed(d);
     return `<tr data-field="${k}"><th scope="row">${NAME[k]}</th><td>${ru(a, d)}</td><td>${ru(b, d)}</td><td class="${diff ? 'diff' : 'same'}">${diff ? (diff > 0 ? '+' : '−') + ru(Math.abs(diff), d) : '='}</td></tr>`;
   };
-  const text = `<table class="vs"><thead><tr><td></td><th scope="col">${own === brand ? 'Ваш' : own}</th><th scope="col">${brand}</th><th scope="col">Разница</th></tr></thead>${GROUPS.map((g) => `<tbody><tr><th colspan="4" scope="rowgroup">${g.label}</th></tr>${g.keys.map(line).join('')}</tbody>`).join('')}</table>`;
+  const text = `<table class="vs"><thead><tr><td></td><th scope="col">${heads[0]}</th><th scope="col">${heads[1]}</th><th scope="col">Разница</th></tr></thead>${GROUPS.map((g) => `<tbody><tr><th colspan="4" scope="rowgroup">${g.label}</th></tr>${g.keys.map(line).join('')}</tbody>`).join('')}</table>`;
   if (box.dataset.text !== text) { box.dataset.text = text; box.innerHTML = text; } // redrawing under the pointer would drop the hover
 }
 
@@ -265,26 +266,19 @@ const WORD: Record<MetricKey, [string, string, string]> = {
 };
 let charKey = '';
 function drawChar() {
-  const key = JSON.stringify([cur.base, charView]);
+  const key = JSON.stringify(cur.base);
   if (key === charKey && panel.firstChild) return; // redrawing under the pointer would drop the hover
   charKey = key;
-  const ms = metrics(cur.base), [n1] = nearest(ms), toe = toeClearance(cur.base), R = 80;
-  const at = (i: number, r: number): [number, number] => { const a = -Math.PI / 2 + (i * 2 * Math.PI) / ms.length; return [148 + r * Math.cos(a), 122 + r * Math.sin(a)]; };
-  const poly = (v: number[], cls: string) => `<polygon class="${cls}" points="${v.map((x, i) => at(i, 8 + x * (R - 8)).map(f).join()).join(' ')}"/>`;
-  const body = charView === 'scales'
-    ? ms.map((m) => {
-      const x = scalePos(m, m.value);
-      const dots = ARCHETYPES.map((a) => { const q = scalePos(m, a.v[m.key]); return `<i class="${a === n1 ? 'near' : ''}" data-name="${a.name}" style="left:${f(q * 100)}%;--dx:${q < 0.12 ? 26 : q > 0.88 ? -26 : 0}px"></i>`; }).join('');
-      return `<div class="m" data-field="${m.field}" title="${m.why}"><p>${M_NAME[m.key]} <b>${WORD[m.key][x < 0.36 ? 0 : x > 0.64 ? 2 : 1]}</b></p><div class="t">${dots}<u style="left:${f(x * 100)}%"></u></div><div class="ends"><span>${WORD[m.key][0]}</span><span>${WORD[m.key][2]}</span></div></div>`;
-    }).join('')
-    : `<svg class="radar" viewBox="0 0 296 240" role="img" aria-label="Характер, лепестковая диаграмма">${[1 / 3, 2 / 3, 1].map((r) => poly(ms.map(() => r), 'web')).join('')}${poly(ms.map((m) => scalePos(m, n1!.v[m.key])), 'rn')}${poly(ms.map((m) => scalePos(m, m.value)), 'me')}${ms.map((m, i) => { const [x, y] = at(i, R + 12); return `<text x="${f(x)}" y="${f(y + 4)}" text-anchor="${x < 140 ? 'end' : x > 156 ? 'start' : 'middle'}">${M_NAME[m.key]}</text>`; }).join('')}</svg>`;
-  const btn = (v: typeof charView, l: string) => `<button type="button" data-char="${v}" aria-pressed="${charView === v}">${l}</button>`;
-  panel.innerHTML = `<div class="char-head"><div><p>Больше всего похож на</p><h2>${n1!.name}</h2></div><div class="seg" role="group" aria-label="Вид характера">${btn('scales', 'Шкалы')}${btn('radar', 'Радар')}</div></div>${body}
+  const ms = metrics(cur.base), [n1] = nearest(ms), toe = toeClearance(cur.base);
+  const body = ms.map((m) => {
+    const x = scalePos(m, m.value);
+    const dots = ARCHETYPES.map((a) => { const q = scalePos(m, a.v[m.key]); return `<i class="${a === n1 ? 'near' : ''}" data-name="${a.name}" style="left:${f(q * 100)}%;--dx:${q < 0.12 ? 26 : q > 0.88 ? -26 : 0}px"></i>`; }).join('');
+    return `<div class="m" data-field="${m.field}" title="${m.why}"><p>${M_NAME[m.key]} <b>${WORD[m.key][x < 0.36 ? 0 : x > 0.64 ? 2 : 1]}</b></p><div class="t">${dots}<u style="left:${f(x * 100)}%"></u></div><div class="ends"><span>${WORD[m.key][0]}</span><span>${WORD[m.key][2]}</span></div></div>`;
+  }).join('');
+  panel.innerHTML = `<div class="char-head"><p>Больше всего похож на</p><h2>${n1!.name}</h2></div>${body}
     <p class="toe${toe < 0 ? ' bad' : ''}">${toe < 0 ? `Носок может задеть колесо в повороте, около ${Math.round(-toe)} мм` : `От носка до колеса около ${Math.round(toe)} мм`}</p>`;
 }
 panel.addEventListener('click', (e) => {
-  const v = (e.target as HTMLElement).dataset.char as typeof charView | undefined;
-  if (v) { charView = v; drawChar(); $<HTMLElement>(`[data-char="${v}"]`).focus(); }
   const a = (e.target as HTMLElement).dataset.align as Align | undefined;
   if (a) { align = a; view = '2d'; buildPanel(); update(); $<HTMLElement>(`[data-align="${a}"]`).focus(); } // the outline is on the drawing
   const g = (e.target as HTMLElement).dataset.geo as typeof geoView | undefined;
@@ -303,14 +297,14 @@ function drawContext() {
   }
   const ms = metrics(cur.base);
   const s = ms.map((m) => ({ m, x: scalePos(m, m.value) })).filter(({ x }) => x < 0.36 || x > 0.64).sort((a, b) => Math.abs(b.x - 0.5) - Math.abs(a.x - 0.5)).slice(0, 3).map(({ m, x }) => PHRASE[m.key][x > 0.5 ? 1 : 0]).join(', ') || 'сбалансированный, без крайностей';
-  context.innerHTML = `<p><b>Похож на ${nearest(ms)[0]!.name}.</b> ${s[0]!.toUpperCase()}${s.slice(1)}.</p>${cur.base.rimFront < 559 ? '<p>Колёса маленькие, а сравниваем со взрослыми велосипедами.</p>' : ''}${tab === 'geo' ? '<p>Наведите на параметр, и он подсветится на схеме. Выделенный участок шкалы показывает обычные значения.</p>' : ''}`;
+  context.innerHTML = `<p><b>Похож на ${nearest(ms)[0]!.name}.</b> ${s[0]!.toUpperCase()}${s.slice(1)}.</p>${cur.base.rimFront < 559 && points(cur.base).frontRadius < 330 ? '<p>Колёса маленькие, а сравниваем со взрослыми велосипедами.</p>' : ''}${tab === 'geo' ? '<p>Наведите на параметр, и он подсветится на схеме. Выделенный участок шкалы показывает обычные значения.</p>' : ''}`;
 }
 
 // ---------- whole-page update ----------
 function update() {
   for (const c of cells) c();
   document.documentElement.style.getPropertyValue('--frame') === cur.paint || document.documentElement.style.setProperty('--frame', cur.paint);
-  $('#name').textContent = cur.name;
+  $('#name span').textContent = cur.name;
   $('#reset').hidden = same(cur.base, cur.ref);
   $('#compare').setAttribute('aria-pressed', String(vs !== undefined));
   $<HTMLButtonElement>('#undo').disabled = !past.some(differs);
@@ -367,7 +361,6 @@ art.addEventListener('click', openField);
 art.addEventListener('keydown', (e) => { if (e.key === 'Enter') openField(e); });
 
 // ---------- top bar ----------
-const PAINTS = ['#2b5fd9', '#d8352f', '#e07a1f', '#d9a514', '#3f8f4f', '#148a8a', '#7a4fc9', '#d1568f', '#b8877c', '#7f8794'];
 const paints = $('#paints');
 paints.innerHTML = PAINTS.map((c) => `<button type="button" data-paint="${c}" style="--c:${c}" aria-label="Цвет ${c}"></button>`).join('') + '<label>Свой цвет <input type="color"></label>';
 paints.addEventListener('click', (e) => { const c = (e.target as HTMLElement).dataset.paint; if (c) { remember(); cur = { ...cur, paint: c }; update(); } });
@@ -404,36 +397,79 @@ $('#fold').addEventListener('click', () => $('#fold').setAttribute('aria-expande
 
 const mini = (b: Base, c: string) => { // same scale for every model
   const p = points(b), s = 0.049, q = (o: Pt) => `${f(46 + (o.x - (p.rearAxle.x + p.frontAxle.x) / 2) * s)},${f(53 - (o.y - p.groundY) * s)}`, w = (o: Pt, r: number) => { const [x, y] = q(o).split(','); return `<circle cx="${x}" cy="${y}" r="${f((r - 20) * s)}" stroke="var(--ink-2)" stroke-width="1.8"/>`; };
-  return `<svg viewBox="0 0 92 56" aria-hidden="true">${w(p.rearAxle, p.rearRadius)}${w(p.frontAxle, p.frontRadius)}<path stroke="${c}" stroke-width="2.4" d="M${[p.rearAxle, p.topTubeJoint, p.htTop, p.htBottom, p.bb, p.rearAxle].map(q).join('L')}M${[p.bb, p.seatTop].map(q).join('L')}M${[p.htBottom, p.crown, p.frontAxle].map(q).join('L')}"/></svg>`;
+  return `<svg viewBox="-5 0 102 56" aria-hidden="true">${w(p.rearAxle, p.rearRadius)}${w(p.frontAxle, p.frontRadius)}<path stroke="${c}" stroke-width="2.4" d="M${[p.rearAxle, p.topTubeJoint, p.htTop, p.htBottom, p.bb, p.rearAxle].map(q).join('L')}M${[p.bb, p.seatTop].map(q).join('L')}M${[p.htBottom, p.crown, p.frontAxle].map(q).join('L')}"/></svg>`;
 };
-const garage = $('#garage');
-const picks = (attr: string) => MODELS.map((m, i) => `<div><button type="button" class="pick" ${attr}="${i}">${mini(m.base, MODEL_PAINT[i]!)}<span>${NAMES[i]}<span>Stack ${m.base.stack}, reach ${m.base.reach}</span></span></button></div>`).join('');
-garage.innerHTML = picks('data-model');
-const rivals = $('#rivals');
-rivals.innerHTML = `<p>Сравнить с</p>${picks('data-vs')}<button type="button" class="btn quiet" data-vs="">Убрать сравнение</button>`;
-rivals.addEventListener('beforetoggle', () => {
-  for (const b of rivals.querySelectorAll<HTMLButtonElement>('.pick')) {
-    const i = Number(b.dataset.vs);
-    b.setAttribute('aria-pressed', String(i === vs));
-    b.disabled = same(MODELS[i]!.base, cur.base); // the bike on screen
+// ---------- bike picker: one menu, opened either to load a bike or to compare with it ----------
+const picker = $('#picker'), find = $<HTMLInputElement>('#find'), tall = $<HTMLInputElement>('#tall'), list = $('#bikes');
+let mode: 'load' | 'vs' = 'load';
+let hits: Hit[] = [];
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+function drawBikes() {
+  const h = Math.round(Number(tall.value)), height = h >= 80 && h <= 230 ? h : undefined; // ignore a half-typed number
+  hits = search(find.value, height);
+  let brand = '';
+  list.innerHTML = hits.map(({ bike, best, fits }) => {
+    const head = bike.brand === brand ? '' : `<h3>${(brand = bike.brand)}</h3>`, m = MODELS[best]!;
+    const sizes = bike.ids.map((i) => {
+      const { size, tall: t, base } = MODELS[i]!, here = same(base, cur.base) && (mode === 'load' || bike.ids.length === 1 || MODELS[i]!.name === cur.name);
+      return size && `<button type="button" class="size${fits.has(i) ? ' fits' : ''}" data-id="${i}" aria-pressed="${mode === 'vs' ? i === vs : here}"${mode === 'vs' && here ? ' disabled' : ''}${t ? ` title="Рост ${t[1] < 230 ? `${t[0]}–${t[1]}` : `от ${t[0]}`} см"` : ''}>${size}</button>`;
+    }).join('');
+    return `${head}<div class="bike${bike.ids.length > 1 && bike.ids.map((i) => MODELS[i]!.size).join('').length > 8 ? ' long' : ''}"><button type="button" class="pick" data-id="${best}"${mode === 'vs' && same(m.base, cur.base) ? ' disabled' : ''}>${mini(m.base, m.paint)}<span>${bike.name.slice(brand.length + 1)}${bike.note ? `<small>${bike.note}</small>` : ''}</span></button>${sizes ? `<div class="sizes" role="group" aria-label="Размеры ${esc(bike.name)}">${sizes}</div>` : ''}</div>`;
+  }).join('') || `<p>${height ? 'На такой рост ничего не нашлось. Измените рост или запрос.' : 'Ничего не нашлось. Попробуйте название или бренд.'}</p>`;
+  $('#found').textContent = `Найдено моделей: ${hits.length}${height ? '. Подходящие размеры выделены, велосипеды без таблицы роста скрыты' : ''}`;
+}
+function openPicker(m: typeof mode, by: HTMLElement) {
+  mode = m;
+  $('#picker-title').textContent = m === 'vs' ? 'Сравнить с' : 'Выбрать велосипед';
+  $('#uncompare').hidden = m !== 'vs' || vs === undefined;
+  $('#random').hidden = m === 'vs'; // it opens a bike
+  if (!tall.value && rider) tall.value = String(Math.round(rider.height));
+  find.value = '';
+  drawBikes();
+  const r = by.getBoundingClientRect();
+  picker.style.top = `${r.bottom + 8}px`;
+  picker.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 468))}px`;
+}
+for (const [id, m] of [['#name', 'load'], ['#compare', 'vs']] as const)
+  $(id).addEventListener('click', (e) => { // runs before the browser toggles the menu
+    if (picker.matches(':popover-open') && mode !== m) e.preventDefault(); // already open for the other button: switch it over
+    openPicker(m, $(id));
+  });
+picker.addEventListener('toggle', (e) => {
+  if ((e as ToggleEvent).newState !== 'open') return;
+  if (matchMedia('(hover: hover)').matches) find.focus(); // no keyboard popping up over the list on phones
+  list.querySelector('.size[aria-pressed="true"]')?.closest('.bike')?.scrollIntoView({ block: 'center' });
+});
+for (const el of [find, tall]) el.addEventListener('input', () => { drawBikes(); list.scrollTop = 0; });
+function choose(i: number) {
+  picker.hidePopover();
+  const { base, paint, name } = MODELS[i]!;
+  if (mode === 'load') { load({ base: { ...base }, cockpit: DEFAULT_COCKPIT, paint, name }); return; }
+  vs = i;
+  view = '2d'; // the outline is on the drawing
+  geoView = 'table';
+  $('#app').classList.remove('folded');
+  $('#fold').setAttribute('aria-expanded', 'true');
+  setTab('geo');
+}
+list.addEventListener('click', (e) => { const id = (e.target as Element).closest<HTMLElement>('button')?.dataset.id; if (id) choose(Number(id)); });
+$('#uncompare').addEventListener('click', () => { picker.hidePopover(); vs = undefined; setTab(tab); });
+picker.addEventListener('keydown', (e) => {
+  const on = document.activeElement as HTMLElement, field = on === find || on === tall;
+  if (e.key === 'Enter' && field && hits[0]) { e.preventDefault(); list.querySelector<HTMLButtonElement>('.pick')!.click(); return; }
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (step && on !== tall) { // up and down go through the bikes, left and right through the sizes of one
+    e.preventDefault();
+    const rows = [...list.querySelectorAll<HTMLElement>('.bike')], to = rows[rows.indexOf(on.closest<HTMLElement>('.bike')!) + step];
+    (to ? to.querySelector<HTMLElement>('button:enabled')! : step < 0 ? find : on).focus();
   }
-  $<HTMLElement>('[data-vs=""]', rivals).hidden = vs === undefined;
+  const side = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (side && !field) {
+    const all = [...(on.closest('.bike')?.querySelectorAll<HTMLElement>('button:enabled') ?? [])];
+    all[all.indexOf(on) + side]?.focus();
+  }
 });
-rivals.addEventListener('click', (e) => {
-  const to = (e.target as Element).closest<HTMLElement>('button')?.dataset.vs;
-  if (to === undefined) return;
-  rivals.hidePopover();
-  vs = to ? Number(to) : undefined;
-  if (to) { view = '2d'; geoView = 'table'; $('#app').classList.remove('folded'); $('#fold').setAttribute('aria-expanded', 'true'); } // the outline is on the drawing
-  setTab(to ? 'geo' : tab);
-});
-garage.addEventListener('click', (e) => {
-  const { model } = (e.target as Element).closest<HTMLElement>('button')?.dataset ?? {};
-  if (model) load({ base: { ...MODELS[Number(model)]!.base }, cockpit: DEFAULT_COCKPIT, paint: MODEL_PAINT[Number(model)]!, name: NAMES[Number(model)]! });
-  if (model) garage.hidePopover();
-});
-for (const [pop, by] of [[garage, $('#name')], [rivals, $('#compare')], [paints, $('#paint')]] as const) // menus open under their button
-  pop.addEventListener('beforetoggle', () => { const r = by.getBoundingClientRect(); pop.style.top = `${r.bottom + 8}px`; pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - (pop === paints ? 222 : 308)))}px`; });
+paints.addEventListener('beforetoggle', () => { const r = $('#paint').getBoundingClientRect(); paints.style.top = `${r.bottom + 8}px`; paints.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 222))}px`; }); // under its button
 
 const tabs = $('#tabs');
 function setTab(id: string, focus = false) {

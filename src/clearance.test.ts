@@ -1,7 +1,8 @@
 import { CatmullRomCurve3, LineCurve3, Vector3 } from 'three';
 import { expect, it } from 'vitest';
 import { conflicts } from './fit';
-import { MODELS, isValid, type Base } from './geometry';
+import { MODELS } from './catalog';
+import { isValid, type Base } from './geometry';
 import { buildModel, type Part } from './model3d';
 import { randomBike } from './random';
 import { ROAD } from './testing';

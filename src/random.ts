@@ -1,5 +1,5 @@
 import { conflicts, scaledRange, type BikeType, type Rider } from './fit';
-import { MODELS, derived, isValid, type Base } from './geometry';
+import { DEFAULTS, derived, isValid, type Base } from './geometry';
 import { BAR_LIMITS, BAR_PRESETS, COCKPIT_LIMITS, type BarDims, type BarStyle, type Cockpit } from './model3d';
 
 type Range = readonly [number, number];
@@ -20,7 +20,7 @@ const COLORS = ['#e5484d', '#e8743b', '#d99a1c', '#5aa83c', '#1fa37a', '#1f9fb8'
 export function randomBike(rider?: Rider, rnd: () => number = Math.random): { base: Base; cockpit: Cockpit; color: string } {
   const pick = <T>(a: readonly T[]) => a[Math.floor(rnd() * a.length)]!;
   const within = ([lo, hi]: Range, step = 1) => +(Math.round((lo + rnd() * (hi - lo)) / step) * step).toFixed(1);
-  let base = MODELS[0]!.base, bars: BarStyle[] = ['flat'];
+  let base = DEFAULTS, bars: BarStyle[] = ['flat'];
   for (let i = 0; i < 300; i++) {
     const [type, s] = pick(Object.entries(SPECS) as [BikeType, Spec][]);
     const who = rider ?? { height: within([158, 195]) };

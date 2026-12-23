@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { DERIVED_KEYS, BASE_KEYS, MODELS, derived, points } from './geometry';
+import { MODELS } from './catalog';
+import { DERIVED_KEYS, BASE_KEYS, derived, points } from './geometry';
 import { ROAD } from './testing';
-import { alignShift, ghost, segments } from './render';
+import { alignShift, ghost, render, segments } from './render';
 
 const len = (s: ReturnType<typeof segments>[number]) => ('line' in s ? Math.hypot(s.line[1].x - s.line[0].x, s.line[1].y - s.line[0].y) : NaN);
 
@@ -57,4 +58,13 @@ describe('ghost', () => {
     expect(b.rearAxle.x + r.x).toBeCloseTo(a.rearAxle.x);
     expect(b.rearAxle.y + r.y).toBeCloseTo(a.rearAxle.y);
   });
+});
+
+it('the top tube angle and standover labels never overlap', () => {
+  for (const { name, base } of MODELS) {
+    const svg = { innerHTML: '', setAttribute() {}, querySelectorAll: () => [] } as unknown as SVGSVGElement;
+    render(svg, base);
+    const y = (key: string) => Number(new RegExp(`data-key="${key}"[^>]* y="([-\\d.]+)"`).exec(svg.innerHTML)![1]);
+    expect(Math.abs(y('topTubeAngle') - y('standover')), name).toBeGreaterThan(54);
+  }
 });

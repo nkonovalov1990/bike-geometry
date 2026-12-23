@@ -17,30 +17,6 @@ export const DEFAULTS: Base = {
   bbDrop: 70, forkOffset: 50, lowerStack: 4, seatTube: 520, topTubeDrop: 60, rimFront: 584, rimRear: 584, tireFront: 47, tireRear: 47,
 };
 
-/** Append only: shared links refer to the compared model by its index. */
-export const MODELS: readonly { name: string; base: Base }[] = [
-  { name: 'Kona Dew Deluxe · L', base: DEFAULTS },
-  // Published chart; 29 × 3″ tyres, lower stack 10 gives its 483 fork, top tube drop is read off the product photo.
-  { name: 'Surly Krampus · M', base: {
-    stack: 602, reach: 426, headAngle: 69, seatAngle: 73, headTube: 100, chainstay: 435,
-    bbDrop: 65, forkOffset: 47, lowerStack: 10, seatTube: 419, topTubeDrop: 60, rimFront: 622, rimRear: 622, tireFront: 76, tireRear: 76,
-  } },
-  // Woom publishes angles, effective top tube 500, wheelbase 961 and standover 610; the rest is measured on its side photo
-  // (scaled by the wheelbase), with fork offset and top tube drop fitted to the published wheelbase and standover.
-  { name: 'Woom Original 5', base: {
-    stack: 527, reach: 339, headAngle: 69, seatAngle: 73, headTube: 147, chainstay: 414,
-    bbDrop: 68, forkOffset: 35, lowerStack: 5, seatTube: 365, topTubeDrop: 17, rimFront: 507, rimRear: 507, tireFront: 47, tireRear: 47,
-  } },
-  // Cube's own chart (art. 547100 and 747100, rigid aluminium fork, 55-622 tyres). Seat angle gives its 580 effective top tube
-  // and fork offset its 1103 wheelbase; top tube drop is read off the side photo; Cube does not publish the fork length.
-  { name: 'Cube Hyde · 54', base: {
-    stack: 619, reach: 396, headAngle: 71, seatAngle: 73.5, headTube: 155, chainstay: 470,
-    bbDrop: 70, forkOffset: 50, lowerStack: 5, seatTube: 520, topTubeDrop: 30, rimFront: 622, rimRear: 622, tireFront: 55, tireRear: 55,
-  } },
-];
-/** Index of the model with exactly this geometry, or -1. */
-export const modelIndex = (b: Base) => MODELS.findIndex((m) => BASE_KEYS.every((k) => m.base[k] === b[k]));
-
 // ISO bead seat diameters for common wheel sizes.
 export const RIM_SIZES: readonly { bsd: number; label: string }[] = [
   { bsd: 305, label: '16″' },
