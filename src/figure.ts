@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { ParametricGeometry } from 'three/addons/geometries/ParametricGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BONES, TALL, sculpture } from './body';
+import { BONES, TALL, type Sculpture } from './body';
 import { FOREARM, UPPER_ARM, type Pose } from './physics';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z), Z = V(0, 0, 1), TAU = Math.PI * 2;
@@ -38,8 +38,8 @@ export class Figure {
   private head: THREE.Bone;
   private H: number;
   private skeleton: THREE.Skeleton;
-  constructor(private pose: Pose, height: number, private pivot: { x: number; y: number }, private axis: THREE.Vector3, private pedalZ: number, private m: Mats) {
-    const H = (this.H = height * 10), k = H / TALL, { hip, shoulder } = pose, form = sculpture();
+  constructor(form: Sculpture, private pose: Pose, height: number, private pivot: { x: number; y: number }, private axis: THREE.Vector3, private pedalZ: number, private m: Mats) {
+    const H = (this.H = height * 10), k = H / TALL, { hip, shoulder } = pose;
     const bones = BONES.map(() => new THREE.Bone()), [trunk, head, thighR, thighL, calfR, calfL, upperR, upperL, foreR, foreL] = bones as [THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone];
     this.group.add(...bones);
     for (const cloth of [this.m.top, this.m.shorts]) cloth.onBeforeCompile = (s) => { // stripes in the frame's colour, zip and sleeve seams, drawn sharp at any distance

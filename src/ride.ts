@@ -4,9 +4,11 @@ import type { Rider } from './fit';
 import { derived, points, type Base } from './geometry';
 import { buildModel, type Cockpit } from './model3d';
 import { build, cssColor, Geos, makeMats } from './scene3d';
+import { unpack } from './body';
 import { Figure } from './figure';
 import { SUN, forest, photos, plants } from './forest';
 import { makeLens } from './lens';
+import figure from './textures/rider.bin?url';
 import { DROP, END, GATES, LINE, RAMP, TOP, braking, bump, climbLimit, flipTime, guide, height, middle, narrow, pose, press, spec, start, step, stopping, TRUNK, turnRadius, type Keys, type Spec, type State } from './physics';
 
 const TOP_LIMIT = 60, DT = 1 / 120, TEST_SPEED = 40 / 3.6;
@@ -22,8 +24,16 @@ const PANEL = `<div class="ride-boost"><span id="boost-label">Разница</sp
   <div class="ride-notes"><h2>Управление</h2><p>Стрелки: вверх — крутить, вниз — тормоз, влево и вправо — взять в сторону. Отпустите — райдер сам выровняется вдоль дороги. R — заново.</p></div>
   <div class="ride-notes"><h2>Что это за числа</h2><p>Перекладка — время из наклона 25° в одну сторону в 25° в другую на 20 км/ч. Наклон и руль считает модель Уиппла: она учитывает базу, вылет, угол рулевой, колёса и скорость. Это расчёт, а не замер. Разворот — самый тесный радиус. Тормозной путь — для сухой дороги с хорошим сцеплением, на рыхлом гравии он длиннее. Отрыв переда — крутизна, на которой переднее колесо начинает подниматься.</p><p>Призрак получает те же команды, что и вы. Усиление разницы меняет только то, как велосипед наклоняется и рулится.</p><p data-v="person"></p></div>`;
 
+let loaded: ReturnType<typeof fetchAll> | undefined;
+const fetchAll = () => Promise.all([photos(), fetch(figure).then(async (r) => {
+  if (!r.ok) throw new Error(r.statusText);
+  return unpack(new Int16Array(await new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()));
+})]);
+/** Photographs and the rider; asked for as soon as the pointer comes to the button. A failure may be tried again. */
+export const preload = () => (loaded ??= fetchAll().catch((e) => { loaded = undefined; throw e; }));
+
 export async function mountRide(container: HTMLElement, panel: HTMLElement) {
-  const photo = await photos();
+  const [photo, form] = await preload();
   // ---------- scene ----------
   container.innerHTML = `<div class="ride-view"></div><div class="ride-foot"><p aria-live="polite" data-v="stage"></p><div><i></i></div><button type="button" class="btn">Заново</button></div>
       <div class="ride-touch">${([['left', 'Влево'], ['right', 'Вправо'], ['down', 'Тормоз'], ['up', 'Газ']] as const).map(([k, t]) => `<button type="button" data-k="${k}">${t}</button>`).join('')}</div>`;
@@ -158,7 +168,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
       };
       this.accent = tone('--frame');
       if (!ghost) this.accent.color.set(model.paint);
-      this.figure = new Figure(pose(base, rider, model.cockpit), rider.height, p.htTop, this.axis, 107 + Math.max(0, base.tireRear / 2 - 21), { skin: tone('--skin', 0.55, { sheen: 0.6, sheenRoughness: 0.5, sheenColor: 0xc4573a }), top: tone('--jersey', 0.8, knit), shorts: tone('--shorts', 0.6, { ...knit, sheenColor: 0x5a6070 }), shoe: tone('--shoe', 0.4), hair: tone('--hair', 1), lens: tone('--shoe', 0.08), accent: this.accent });
+      this.figure = new Figure(form, pose(base, rider, model.cockpit), rider.height, p.htTop, this.axis, 107 + Math.max(0, base.tireRear / 2 - 21), { skin: tone('--skin', 0.55, { sheen: 0.6, sheenRoughness: 0.5, sheenColor: 0xc4573a }), top: tone('--jersey', 0.8, knit), shorts: tone('--shorts', 0.6, { ...knit, sheenColor: 0x5a6070 }), shoe: tone('--shoe', 0.4), hair: tone('--hair', 1), lens: tone('--shoe', 0.08), accent: this.accent });
       const inner = new THREE.Group(); // rear contact point at the origin, metres
       inner.scale.setScalar(0.001);
       inner.position.set(-p.rearAxle.x / 1000, -p.groundY / 1000, 0);
@@ -353,12 +363,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
     if (last) {
       advance((t - last) / 1000);
       slow = Math.max(0, slow + (t - last > 26 ? 1 : -1));
-      if (slow > 45 && sharp > 1) { // a weak graphics card: smoothness first; a little sharpness goes, then beams and corner shadows
-        slow = 0;
-        if (sharp > 1.25) sharp = 1.25;
-        else { sharp = 1; lens.simple = true; sun.shadow.mapSize.multiplyScalar(0.5); sun.shadow.map?.dispose(); sun.shadow.map = null; }
-        resize();
-      }
+      if (slow > 90) { slow = 0; weaker(); } // the card turned out weaker than it seemed at the start
     }
     last = t;
     draw();
@@ -405,6 +410,26 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
   }
   new ResizeObserver(resize).observe(view);
 
+  /** Everything along the course goes to the graphics card now, not on first sight; then the sharpness this card can hold is chosen, for the whole ride. */
+  function prime() {
+    const seen: [THREE.Object3D, boolean, boolean][] = [];
+    draw();
+    scene.traverse((o) => { seen.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
+    lens.render();
+    for (const [o, visible, culled] of seen) { o.visible = visible; o.frustumCulled = culled; }
+    const gl = renderer.getContext(), pixel = new Uint8Array(4), run = (n: number) => { const t = performance.now(); for (let i = 0; i < n; i++) draw(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); return (performance.now() - t) / n; };
+    me.state.x = ghost.state.x = 100; // the densest wood
+    for (run(2); Math.min(run(4), run(4)) > 14 && weaker();) run(2);
+  }
+  /** A little sharpness goes first, then beams and corner shadows. */
+  function weaker() {
+    if (sharp === 1) return false;
+    if (sharp > 1.25) sharp = 1.25;
+    else { sharp = 1; lens.simple = true; sun.shadow.mapSize.multiplyScalar(0.5); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+    resize();
+    return true;
+  }
+
   /** Builds both bikes anew and starts over. */
   function rebuild(a: Model, b: Model) {
     if (me) { me.dispose(); ghost.dispose(); }
@@ -423,7 +448,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement) {
         rider = r ?? { height: 178 };
         const first = !me;
         rebuild(a, b);
-        if (first) theme();
+        if (first) { theme(); resize(); prime(); restart(); }
       } else me.paint(a.paint);
       me.model = a;
       if (!frameId) { last = 0; frameId = requestAnimationFrame(frame); }

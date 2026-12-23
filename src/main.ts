@@ -99,6 +99,7 @@ function load3d() {
   })();
 }
 
+for (const e of ['pointerenter', 'focus']) $('[data-view="ride"]').addEventListener(e, () => void import('./ride').then((m) => m.preload()).catch(() => {}), { once: true });
 let loadingRide: Promise<void> | undefined;
 function loadRide() {
   const box = $('#ride');

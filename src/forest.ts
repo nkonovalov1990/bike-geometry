@@ -22,7 +22,7 @@ export async function photos(): Promise<Photos> {
   const loader = new THREE.TextureLoader();
   return Object.fromEntries(await Promise.all(Object.entries(PHOTOS).map(async ([name, url]) => {
     const t = await loader.loadAsync(url);
-    t.anisotropy = 8;
+    t.anisotropy = ['branch', 'grass', 'fern'].includes(name) ? 2 : 8; // leaves overlap many times over: more costs a quarter of the frame and shows nothing
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     if (!name.endsWith('Relief')) t.colorSpace = THREE.SRGBColorSpace;
     return [name, t];
@@ -31,7 +31,7 @@ export async function photos(): Promise<Photos> {
 
 /** Towards the sun: from the right and a little ahead, so that shadows fall across the track. */
 export const SUN = new THREE.Vector3(0.3, 0.95, 0.72).normalize();
-const X0 = -60, X1 = 620, ROAD = 3.9, PATH = 0.62, CHUNK = 34, TAU = Math.PI * 2;
+const X0 = -60, X1 = 620, ROAD = 3.9, PATH = 0.62, CHUNK = 17, TAU = Math.PI * 2;
 /** The same forest every time. */
 const random = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
@@ -108,6 +108,9 @@ function limb({ y, length, turn, droop, second, steps, wide }: Limb) {
     p.setXYZ(i, c * out - s * e * w * 0.5, y - down, s * out + c * e * w * 0.5);
     n.setXYZ(i, c * 0.7 - s * e * 0.45, 0.65, s * 0.7 + c * e * 0.45);
   }
+  const root = new Float32Array(p.count * 2), lot = (turn * 7.31 + y * 3.7) % 1; // height on the trunk and its turn to change
+  for (let i = 0; i < p.count; i++) root.set([y, lot], i * 2);
+  g.setAttribute('root', new THREE.BufferAttribute(root, 2));
   return shade(g, (x, _, z) => 0.3 + 0.7 * Math.min(1, Math.hypot(x, z) / length));
 }
 /** Trunk with a root flare; the bark goes around it once. */
@@ -188,6 +191,15 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   float part = clamp(dot(-vViewPosition, rider) / dot(rider, rider), 0.0, 1.0);
   if (part < 0.93 && smoothstep(0.5, 1.0, distance(-vViewPosition, rider * part) / part) < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;`);
   };
+  /** Plants change with the distance ahead of the camera, each on its own: branch by branch the 'far' crown draws back into the trunk and the 'near' one grows; 'low' plants grow out of the haze. */
+  type Swap = 'near' | 'far' | 'low';
+  const NEAR = 26, LOW = 95;
+  const swap = (s: { vertexShader: string }, how: Swap) => {
+    const size = how === 'low' ? `transformed *= smoothstep(${LOW}.0, ${LOW - 30}.0, away);`
+      : `float grown = smoothstep(root.y * 0.7, root.y * 0.7 + 0.3, (${NEAR}.0 - away) / 11.0); transformed = mix(vec3(0.0, root.x, 0.0), transformed, ${how === 'near' ? 'grown' : '1.0 - grown'});`;
+    s.vertexShader = s.vertexShader.replace('void main() {', `${how === 'low' ? '' : 'attribute vec2 root;\n'}void main() { float away = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).x - cameraPosition.x;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n ${size}`);
+  };
   /** Strip from z0 to z1 along the course, `up` metres above it; one texture tile is `tile` metres. */
   function strip(z0: number, z1: number, up: number, mat: THREE.Material, tile: [number, number] = [1, 1], x0 = X0, x1 = X1) {
     const n = Math.ceil((x1 - x0) / 0.5), g = new THREE.PlaneGeometry(1, 1, n, 1), pos = g.attributes.position!, uv = g.attributes.uv!;
@@ -263,32 +275,35 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   strip(-7.5, 7.5, 0.012, far, [90, 15]);
 
   // plants, in stretches of road so that those behind the camera are skipped
-  const leaf = (map: THREE.Texture) => {
+  const leaf = (map: THREE.Texture, how?: Swap) => {
     const m = flat({ map, vertexColors: true, alphaTest: 0.35, side: THREE.DoubleSide });
     m.alphaToCoverage = true;
-    m.onBeforeCompile = (s) => { clear(s); s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')) // lit by its own normals from both sides
+    m.customProgramCacheKey = () => `leaf ${how}`;
+    m.onBeforeCompile = (s) => { clear(s); if (how) swap(s, how); s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')) // lit by its own normals from both sides
       .replace('#include <map_fragment>', '#include <map_fragment>\n vec2 px = fwidth(vMapUv) * vec2(textureSize(map, 0)); diffuseColor.a *= 1.0 + 0.45 * max(0.0, log2(max(px.x, px.y)));')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.directDiffuse *= 1.0 + 0.7 * pow(max(0.0, dot(normalize(-vViewPosition), directionalLights[0].direction)), 3.0);'); }; // needles and blades glow against the sun; // small mipmaps lose alpha: far crowns stay dense
     return m;
   };
-  const needle = leaf(photo.branch), wood = flat({ vertexColors: true, map: photo.bark, normalMap: photo.barkRelief }), stone = flat({ vertexColors: true, normalMap: photo.earthRelief, normalScale: new THREE.Vector2(1.5, 1.5) }), blade = leaf(photo.grass), lace = leaf(photo.fern);
+  const wood = flat({ vertexColors: true, map: photo.bark, normalMap: photo.barkRelief });
   wood.onBeforeCompile = clear;
-  const DEEP = 17, NEAR = 20, trees = [true, false].map((near) => ({ near, fir: spruce(near), tall: pine(near) }));
-  type Look = { kind: Kind; near?: boolean; parts: [THREE.BufferGeometry, THREE.Material][]; from: THREE.Color; to: THREE.Color };
+  const stone = flat({ vertexColors: true, normalMap: photo.earthRelief, normalScale: new THREE.Vector2(1.5, 1.5) }), blade = leaf(photo.grass, 'low'), lace = leaf(photo.fern, 'low');
+  const DEEP = 17; // trees further aside are never seen close
+  const trees = ([['near', true], ['far', false], [undefined, false]] as const).map(([how, near]) => ({ how, near, fir: spruce(near), tall: pine(near), needle: leaf(photo.branch, how) }));
+  type Look = { kind: Kind; how?: Swap; deep?: boolean; parts: [THREE.BufferGeometry, THREE.Material][]; from: THREE.Color; to: THREE.Color };
   const tones = (...[a, b]: [[number, number, number], [number, number, number]]) => ({ from: new THREE.Color(...a), to: new THREE.Color(...b) }); // tints of the photographs
   const looks: Look[] = [
-    ...trees.flatMap(({ near, fir, tall }): Look[] => [
-      { kind: 'spruce', near, parts: [[fir.crown, needle], [fir.core, wood]], ...tones([0.85, 1.25, 1.5], [1.6, 1.75, 1.3]) },
-      { kind: 'pine', near, parts: [[tall.crown, needle], [tall.core, wood]], ...tones([1.2, 1.6, 2], [1.9, 2.1, 1.8]) },
+    ...trees.flatMap(({ how, fir, tall, needle }): Look[] => [
+      { kind: 'spruce', how, deep: !how, parts: how === 'near' ? [[fir.crown, needle]] : [[fir.crown, needle], [fir.core, wood]], ...tones([0.85, 1.25, 1.5], [1.6, 1.75, 1.3]) },
+      { kind: 'pine', how, deep: !how, parts: how === 'near' ? [[tall.crown, needle]] : [[tall.crown, needle], [tall.core, wood]], ...tones([1.2, 1.6, 2], [1.9, 2.1, 1.8]) },
     ]),
-    { kind: 'grass', parts: [[tuft(), blade]], ...tones([1, 1.4, 1.2], [2.2, 2.1, 1.5]) },
-    { kind: 'fern', parts: [[fronds(), lace]], ...tones([1.1, 1.5, 1.5], [2, 2, 1.5]) },
+    { kind: 'grass', how: 'low', parts: [[tuft(), blade]], ...tones([1, 1.4, 1.2], [2.2, 2.1, 1.5]) },
+    { kind: 'fern', how: 'low', parts: [[fronds(), lace]], ...tones([1.1, 1.5, 1.5], [2, 2, 1.5]) },
     { kind: 'rock', parts: [[rock(), stone]], ...tones([0.16, 0.165, 0.15], [0.27, 0.25, 0.21]) },
   ];
   const at = new THREE.Object3D(), color = new THREE.Color(), white = new THREE.Color('#ffffff');
-  const swaps: { m: THREE.Object3D; x: number; from: number; to: number }[] = []; // which distance ahead of the camera each one is for
-  for (let x = X0; x < X1; x += CHUNK) for (const { kind, near, parts, from, to } of looks) for (const deep of near === undefined ? [false] : near ? [false] : [false, true]) {
-    const here = all.filter((p) => p.kind === kind && Math.abs(p.z) < 36 /* deeper trees are hidden behind these */ && p.x >= x && p.x < x + CHUNK && (near === undefined || Math.abs(p.z) > DEEP === deep));
+  const swaps: { m: THREE.Object3D; x: number; to: number }[] = []; // how far ahead of the camera each one is needed
+  for (let x = X0; x < X1; x += CHUNK) for (const { kind, how, deep, parts, from, to } of looks) {
+    const here = all.filter((p) => p.kind === kind && Math.abs(p.z) < 36 /* deeper trees are hidden behind these */ && p.x >= x && p.x < x + CHUNK && (deep === undefined || Math.abs(p.z) > DEEP === deep));
     if (!here.length) continue;
     for (const [geo, mat] of parts) {
       const m = new THREE.InstancedMesh(geo, mat, here.length);
@@ -300,12 +315,10 @@ export function forest(scene: THREE.Scene, photo: Photos) {
         m.setMatrixAt(i, at.matrix);
         m.setColorAt(i, mat === wood ? white : color.copy(from).lerp(to, p.tone));
       });
-      m.castShadow = kind !== 'grass' && kind !== 'fern';
+      m.castShadow = how !== 'low' && how !== 'near' && !deep; // deep in the wood nobody sees it; the shade of a tree stays the same when the tree changes
       m.receiveShadow = true;
       scene.add(m);
-      if (near) swaps.push({ m, x, from: -Infinity, to: NEAR }); // branch for branch only close by
-      else if (near === false && !deep) swaps.push({ m, x, from: NEAR, to: Infinity });
-      else if (kind === 'grass' || kind === 'fern') swaps.push({ m, x, from: -Infinity, to: 95 });
+      swaps.push({ m, x, to: how === 'near' ? NEAR : how === 'low' ? LOW : 172 /* all haze */ });
     }
   }
 
@@ -317,7 +330,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
     fragmentShader: 'uniform sampler2D map; uniform vec3 haze, tint; varying vec2 vUv; varying float up; void main() { vec3 c = texture2D(map, vUv).rgb; gl_FragColor = vec4(mix(haze, c * tint, smoothstep(0.0, 0.15, abs(up))), 1.0); }',
   }));
   dome.rotation.y = -1.77; // the sun of the photograph stands where SUN is
-  dome.renderOrder = -1;
+  dome.renderOrder = 2; // behind everything, so only its free pixels are painted
   scene.add(dome);
   const fog = (scene.fog = new THREE.Fog(0xffffff, 28, 170)), below = (scene.background = new THREE.Color());
 
@@ -345,7 +358,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
     },
     follow(camera: THREE.Camera, x: number, y: number, z: number) {
       dome.position.copy(camera.position);
-      for (const s of swaps) { const ahead = s.x - camera.position.x; s.m.visible = ahead >= s.from && ahead < s.to; }
+      for (const s of swaps) s.m.visible = s.x - camera.position.x < s.to;
       camera.updateMatrixWorld();
       rider.value.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
     },

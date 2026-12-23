@@ -261,18 +261,48 @@ const hair = (d: number) => Math.max(d - 6 - 1.6 * Math.sin(pz / 4 + px / 9) * M
 
 type Head = 'skin' | 'top' | 'shoe' | 'hair';
 export type Sculpture = { body: Record<(typeof WEAR)[number], THREE.BufferGeometry>; head: Record<Head, THREE.BufferGeometry> };
-let made: Sculpture | undefined;
-/** Shared by every rider, so never disposed. */
+/** Two seconds of work: the site loads its result, `rider.bin`; the test of this file writes it anew when it is deleted. */
 export function sculpture(): Sculpture {
-  if (made) return made;
   const parts = mesh([-190, -760], [900, 640], 300, 10, WEAR.length, 34, (into, at, count) => { const d = body(); wear(d, into, at, count); return d; });
   const [skin, top, shoe, tuft] = mesh([-164, -124], [140, 148], 116, 4.6, 4, 34, (into, at, count) => {
     const d = face(), h = helmet(), l = liner();
     into[at] = d; into[at + count] = h; into[at + 2 * count] = l; into[at + 3 * count] = hair(d);
     return Math.abs(d) < Math.abs(h) ? d : h;
   }) as [Mesh, Mesh, Mesh, Mesh];
-  return (made = {
+  return {
     body: Object.fromEntries(WEAR.map((name, i) => [name, rig(name === 'top' || name === 'shorts' ? marked(geometry(parts[i]!), name === 'shorts') : geometry(parts[i]!))])) as Sculpture['body'],
     head: { skin: geometry(skin), top: geometry(top), shoe: geometry(shoe), hair: geometry(tuft) },
-  });
+  };
+}
+
+// ---------- the file: whole numbers, each as the difference from the vertex before, which packs well ----------
+const FIELDS = [['position', 3, 32], ['normal', 3, 512], ['uv', 2, 512], ['skinIndex', 4, 1], ['skinWeight', 4, 1024], ['mark', 3, 32]] as const;
+const parts = ({ body, head }: Sculpture) => [...WEAR.map((k) => body[k]), ...HEAD_PARTS.map((k) => head[k])];
+const HEAD_PARTS = ['skin', 'top', 'shoe', 'hair'] as const;
+export function pack(form: Sculpture): Int16Array<ArrayBuffer> {
+  const out: number[] = [];
+  const put = (a: ArrayLike<number>, size: number, scale: number) => { for (let c = 0; c < size; c++) for (let i = c, last = 0; i < a.length; i += size) { const v = Math.round(Math.max(-1000, Math.min(1000, a[i]!)) * scale); out.push(v - last); last = v; } };
+  for (const g of parts(form)) {
+    const index = g.index!.array, fields = FIELDS.filter(([name]) => g.attributes[name]);
+    out.push(g.attributes.position!.count & 0xffff, index.length & 0xffff, index.length >> 16, fields.reduce((bits, f) => bits | (1 << FIELDS.indexOf(f)), 0));
+    for (const [name, size, scale] of fields) put(g.attributes[name]!.array, size, scale);
+    for (let c = 0; c < 3; c++) for (let i = c, last = 0; i < index.length; i += 3) { out.push(index[i]! - last); last = index[i]!; }
+  }
+  return Int16Array.from(out);
+}
+export function unpack(file: Int16Array): Sculpture {
+  let at = 0;
+  const read = () => {
+    const count = file[at++]! & 0xffff, length = (file[at++]! & 0xffff) + (file[at++]! << 16), bits = file[at++]!, g = new THREE.BufferGeometry();
+    FIELDS.forEach(([name, size, scale], f) => {
+      if (!(bits & (1 << f))) return;
+      const a = name === 'skinIndex' ? new Uint16Array(count * size) : new Float32Array(count * size);
+      for (let c = 0; c < size; c++) for (let i = c, v = 0; i < a.length; i += size) { v = ((v + file[at++]!) << 16) >> 16; a[i] = v / scale; }
+      g.setAttribute(name, new THREE.BufferAttribute(a, size));
+    });
+    const index = new Uint16Array(length);
+    for (let c = 0; c < 3; c++) for (let i = c, v = 0; i < length; i += 3) index[i] = v = (v + file[at++]!) & 0xffff;
+    return g.setIndex(new THREE.BufferAttribute(index, 1));
+  };
+  return { body: Object.fromEntries(WEAR.map((k) => [k, read()])), head: Object.fromEntries(HEAD_PARTS.map((k) => [k, read()])) } as Sculpture;
 }
