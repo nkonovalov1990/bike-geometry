@@ -19,13 +19,15 @@ import { DROP, END, GATES, LINE, RAMP, TOP, braking, bump, climbLimit, flipTime,
 const TOP_LIMIT = 60, DT = 1 / 120, TEST_SPEED = 40 / 3.6;
 type Model = { name: string; base: Base; paint: string; cockpit?: Cockpit };
 
+const touch = matchMedia('(pointer: coarse)').matches; // a phone: the ride fills the screen, see the end of style.css
+
 const row = (title: string, id: string) => `<tr><th scope="row">${title}</th><td data-v="a-${id}"></td><td data-v="b-${id}"></td></tr>`;
 const part = (title: string, rows: [string, string][]) => `<tr><th colspan="3" scope="rowgroup">${title}</th></tr>${rows.map(([t, id]) => row(t, id)).join('')}`;
 const PARK_PANEL = `<div class="ride-park" hidden><table><thead><tr><td></td><th scope="col">Последний</th><th scope="col">Лучший</th></tr></thead>
     <tbody><tr><th colspan="3" scope="rowgroup">Прыжок</th></tr>${row('Трюк', 'trick')}${row('Очки', 'points')}${row('Длина', 'far')}${row('В воздухе', 'time')}${row('Высота', 'high')}</tbody></table>
   <div class="ride-notes"><h2>Сейчас катаются</h2><ul></ul></div>
-  <div class="ride-notes"><h2>Управление</h2><p>Вверх — крутить, вниз — тормоз, влево и вправо — поворот. Отпустите стрелки перед рампой, и райдер сам выедет на её середину. R — обратно к воротам.</p></div>
-  <div class="ride-notes"><h2>Трюки в полёте</h2><p>Вниз — сальто назад, вверх — сальто вперёд, влево и вправо — оборот на 360°, пробел — руки в стороны. Нажимайте уже в воздухе и держите почти весь оборот: отпустите, и райдер докрутит сам. Не докрутили или не вернули руки на руль — падение. Два трюка в одном прыжке стоят вдвое дороже.</p></div>
+  <div class="ride-notes"><h2>Управление</h2><p>${touch ? 'Ведите левым пальцем вбок: чем дальше, тем круче поворот. Отпустите руль перед рампой, и райдер сам выедет на её середину. «Заново» — обратно к воротам.' : 'Вверх — крутить, вниз — тормоз, влево и вправо — поворот. Отпустите стрелки перед рампой, и райдер сам выедет на её середину. R — обратно к воротам.'}</p></div>
+  <div class="ride-notes"><h2>Трюки в полёте</h2><p>${touch ? '«Тормоз» — сальто назад, «Газ» — сальто вперёд, руль вбок — оборот на 360°, «Без рук» — руки в стороны' : 'Вниз — сальто назад, вверх — сальто вперёд, влево и вправо — оборот на 360°, пробел — руки в стороны'}. Нажимайте уже в воздухе и держите почти весь оборот: отпустите, и райдер докрутит сам. Не докрутили или не вернули руки на руль — падение. Два трюка в одном прыжке стоят вдвое дороже.</p></div>
   <div class="ride-notes"><h2>Что это за числа</h2><p>Длина — от края рампы до касания, высота — от земли под велосипедом до середины между колёсами в верхней точке. Полёт считается по скорости и углу вылета, без сопротивления воздуха.</p></div></div>`;
 const PANEL = `<div class="ride-boost ride-season"><span id="season-label">Сезон</span><div class="seg" role="group" aria-labelledby="season-label"><button type="button" value="summer" aria-pressed="true">Лето</button><button type="button" value="winter" aria-pressed="false">Зима</button></div></div>
   <div class="ride-course"><div class="ride-boost"><span id="boost-label">Разница</span><div class="seg" role="group" aria-labelledby="boost-label"><button type="button" value="1" aria-pressed="false">Как есть</button><button type="button" value="1.8" aria-pressed="true">Усилена</button></div></div>
@@ -33,7 +35,7 @@ const PANEL = `<div class="ride-boost ride-season"><span id="season-label">Се�
   <table><thead><tr><td></td><th scope="col"><i></i><span data-v="a-name"></span></th><th scope="col"><i></i><button type="button" class="rival" popovertarget="picker" title="Выбрать призрака" data-v="b-name"></button></th></tr></thead>
     <tbody class="ride-now">${part('Сейчас', [['Скорость, км/ч', 'speed'], ['Вес на переднем', 'front']])}</tbody>
     <tbody>${part('Заезд', [['Змейка', 'slalom'], ['Перёд в воздухе', 'lifted'], ['Дуги на спуске', 'sweep'], ['Тормозной путь', 'stop']])}${part('Расчёт по геометрии', [['Перекладка', 'flip'], ['Разворот', 'radius'], ['Отрыв переда', 'climb'], ['Тормоз с 40 км/ч', 'brake']])}${part('Рама', [['Head angle', 'head'], ['Trail', 'trail'], ['Wheelbase', 'base'], ['Chainstay', 'stay']])}</tbody></table>
-  <div class="ride-notes"><h2>Управление</h2><p>Стрелки: вверх — крутить, вниз — тормоз, влево и вправо — взять в сторону. Отпустите — райдер сам выровняется вдоль дороги. R — заново.</p></div>
+  <div class="ride-notes"><h2>Управление</h2><p>${touch ? 'Держите «Газ» и ведите левым пальцем вбок: чем дальше, тем круче поворот. Отпустите — райдер сам выровняется вдоль дороги.' : 'Стрелки: вверх — крутить, вниз — тормоз, влево и вправо — взять в сторону. Отпустите — райдер сам выровняется вдоль дороги. R — заново.'}</p></div>
   <div class="ride-notes"><h2>Что это за числа</h2><p>Перекладка — время из наклона 25° в одну сторону в 25° в другую на 20 км/ч. Наклон и руль считает модель Уиппла: она учитывает базу, вылет, угол рулевой, колёса и скорость. Это расчёт, а не замер. Разворот — самый тесный радиус. Тормозной путь — для сухой дороги с хорошим сцеплением, на рыхлом гравии он длиннее. Отрыв переда — крутизна, на которой переднее колесо начинает подниматься.</p><p>Призрак получает те же команды, что и вы. Усиление разницы меняет только то, как велосипед наклоняется и рулится.</p><p data-v="person"></p></div></div>${PARK_PANEL}`;
 
 async function shape() {
@@ -68,11 +70,11 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
   const { photo, loaded } = photos(), files = Promise.all([shape(), loaded]);
   files.catch(() => {}); // reported where they are awaited
   // ---------- scene ----------
-  container.innerHTML = `<div class="ride-view"><p>Загрузка поездки…</p></div><div class="ride-foot"><p aria-live="polite" data-v="stage"></p><div><i></i></div><button type="button" class="btn" data-go="park" disabled>В байк-парк</button><button type="button" class="btn" data-go="again">Заново</button></div>
-      <div class="ride-touch">${([['left', 'Влево'], ['right', 'Вправо'], ['down', 'Тормоз'], ['up', 'Газ'], ['trick', 'Без рук']] as const).map(([k, t]) => `<button type="button" data-k="${k}">${t}</button>`).join('')}</div>`;
+  container.innerHTML = `<div class="ride-view"><p>Загрузка поездки…</p></div><div class="ride-foot"><p aria-live="polite" data-v="stage"></p><div><i></i></div><button type="button" class="btn" data-go="park" disabled>В байк-парк</button><button type="button" class="btn" data-go="again">Заново</button><button type="button" class="btn" data-go="more" aria-controls="inspector" aria-expanded="false">Таблица</button></div>
+      <div class="ride-touch"><div class="ride-pad"><span><i>Руль</i></span></div>${([['trick', 'Без рук'], ['down', 'Тормоз'], ['up', 'Газ']] as const).map(([k, t]) => `<button type="button" data-k="${k}">${t}</button>`).join('')}</div>`;
   panel.innerHTML = PANEL;
   const view = container.querySelector<HTMLElement>('.ride-view')!, again = container.querySelector<HTMLElement>('[data-go="again"]')!, hop = container.querySelector<HTMLButtonElement>('[data-go="park"]')!, bar = container.querySelector<HTMLElement>('.ride-foot i')!;
-  const now = panel.querySelector<HTMLElement>('.ride-now')!, result = panel.querySelector<HTMLElement>('.ride-result')!;
+  const more = container.querySelector<HTMLElement>('[data-go="more"]')!, now = panel.querySelector<HTMLElement>('.ride-now')!, result = panel.querySelector<HTMLElement>('.ride-result')!;
   const cells = new Map([...container.querySelectorAll<HTMLElement>('[data-v]'), ...panel.querySelectorAll<HTMLElement>('[data-v]')].map((e) => [e.dataset.v!, e]));
   const renderer = new THREE.WebGLRenderer({ antialias: false }); // the lens smooths edges itself
   renderer.debug.checkShaderErrors = import.meta.env.DEV; // the check waits for every shader in turn
@@ -394,13 +396,13 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     finished = false;
     result.hidden = true;
     now.hidden = false;
+    more.textContent = 'Таблица';
     gates();
     place();
     texts();
   }
 
   // ---------- texts ----------
-  const touch = matchMedia('(pointer: coarse)').matches;
   lens.simple = touch;
   const num = (n: number, d = 0) => n.toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d });
   const set = (id: string, t: string) => { const e = cells.get(id)!; if (e.textContent !== t) e.textContent = t; };
@@ -469,6 +471,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     }));
     result.hidden = false;
     now.hidden = true;
+    more.textContent = 'Итог';
   }
 
   // ---------- loop ----------
@@ -483,7 +486,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
   function advance(dt: number) {
     acc = Math.min(acc + dt, 0.1);
     for (; acc >= DT; acc -= DT) {
-      asked = press(asked, Number(keys.right) - Number(keys.left), DT);
+      asked = press(asked, tug || Number(keys.right) - Number(keys.left), DT);
       const k = { steer: asked, gas: Number(keys.up), brake: Number(keys.down) };
       if (me.free || me.state.x > 330) for (const g of crowd) {
         const w = g.bike.wreck;
@@ -510,17 +513,18 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
         for (const id of ['left', 'right', 'up', 'down'] as const) carried[id] = keys[id] && (!o.air || carried[id]);
         const on = (id: keyof typeof carried) => Number(keys[id] && !carried[id]), done = roam(o, me.spec, k, DT, { flip: on('down') - on('up'), spin: on('right') - on('left'), hands: Number(keys.trick) }), crash = done?.crash ?? fend(o, SOLID), jump = done?.jump;
         since += DT;
-        if (crash) { struck = ''; me.fall(crash); continue; }
+        if (crash) { struck = ''; me.fall(crash); buzz(180); continue; }
         for (const g of crowd) {
           const hit = g.bike.wreck ? undefined : meet(o, me.spec.L, g.at.o, g.at.L);
           if (!hit || hit === 'touch') continue;
           struck = g.bike.model.name;
           me.fall(hit.a);
           g.bike.fall(hit.b);
+          buzz(180);
           break;
         }
         if (me.wreck) continue;
-        if (jump && jump.time > 0.3) { jumped = jump; since = 0; if (!best || jump.points > best.points) best = jump; }
+        if (jump && jump.time > 0.3) { jumped = jump; since = 0; buzz(35); if (!best || jump.points > best.points) best = jump; }
         look += (me.state.yaw - look) * 2.6 * DT;
         lift += (me.state.mid - lift) * 5 * DT;
         continue;
@@ -596,9 +600,20 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     else if (e.code === 'KeyR') restart();
   });
   addEventListener('keyup', (e) => { const k = CODES[e.code]; if (k) keys[k] = false; });
-  const release = () => { keys.left = keys.right = keys.up = keys.down = keys.trick = false; };
+  // the wheel under the thumb: it starts where the finger lands, the way it moves is how far you steer
+  const pad = container.querySelector<HTMLElement>('.ride-pad')!, knob = pad.querySelector('i')!;
+  let tug = 0, from = 0, finger = -1;
+  function pull(to: number) {
+    tug = THREE.MathUtils.clamp(to, -1, 1);
+    keys.left = tug < -0.5; keys.right = tug > 0.5; // a spin in the air is yes or no
+    knob.style.transform = `translateX(${tug * 36}px)`;
+  }
+  pad.addEventListener('pointerdown', (e) => { if (finger >= 0) return; pad.setPointerCapture(e.pointerId); finger = e.pointerId; from = e.clientX; });
+  pad.addEventListener('pointermove', (e) => { if (e.pointerId === finger) pull((e.clientX - from) / 48); });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) pad.addEventListener(t, (e) => { if (e.pointerId === finger) { finger = -1; pull(0); } });
+  const release = () => { finger = -1; pull(0); keys.up = keys.down = keys.trick = false; };
   addEventListener('blur', release);
-  document.addEventListener('visibilitychange', () => { last = 0; release(); });
+  document.addEventListener('visibilitychange', () => { last = 0; release(); if (!document.hidden) stayAwake(); });
   for (const b of container.querySelectorAll<HTMLElement>('.ride-touch button')) {
     const k = b.dataset.k as keyof typeof keys;
     b.addEventListener('pointerdown', (e) => { b.setPointerCapture(e.pointerId); keys[k] = true; });
@@ -611,13 +626,26 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     winter = b.value === 'winter';
     for (const x of panel.querySelectorAll('.ride-season button')) x.setAttribute('aria-pressed', String(x === b));
     theme();
+    if (!frameId) draw(); // the table is open over a paused ride
   });
   for (const b of panel.querySelectorAll<HTMLButtonElement>('.ride-course .ride-boost button')) b.addEventListener('click', () => {
     boost = Number(b.value);
     for (const x of panel.querySelectorAll('.ride-course .ride-boost button')) x.setAttribute('aria-pressed', String(x === b));
     for (const r of [me, ghost]) r.spec = spec(r.model.base, boost, rider, r.model.cockpit);
     restart();
+    if (!frameId) draw();
   });
+
+  const buzz = (ms: number) => { if (touch) navigator.vibrate?.(ms); }; // Safari has none
+  let awake: WakeLockSentinel | undefined;
+  /** The screen does not go dark while you ride; the browser takes this back when the page is hidden. */
+  async function stayAwake() {
+    if (!touch || !frameId) return;
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      if (frameId) awake = lock; else void lock.release();
+    } catch { /* not allowed, or a battery saver: the ride goes on */ }
+  }
 
   let sharp = 1.5;
   function resize() {
@@ -627,9 +655,10 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     renderer.setSize(w, h, false);
     lens.resize();
     camera.aspect = w / h;
+    camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(24)) * Math.max(1, 0.65 / camera.aspect))); // a phone upright still sees both sides of the path
     camera.updateProjectionMatrix();
   }
-  new ResizeObserver(() => { if (ready) resize(); }).observe(view); // a new size waits until the graphics card is free: not while it builds shaders
+  new ResizeObserver(() => { if (ready && view.clientWidth) { resize(); draw(); } }).observe(view); // a new size waits until the graphics card is free: not while it builds shaders
 
   /** While nobody waits for the ride it is prepared in short steps, and only when the page is left alone, so that nothing stutters under the hand. */
   let touched = 0;
@@ -733,7 +762,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     const p = view.querySelector('p');
     if (p) p.textContent = 'Не удалось загрузить поездку';
   }
-  const go = () => { if (!frameId) { last = 0; frameId = requestAnimationFrame(frame); } };
+  const go = () => { if (!frameId) { last = 0; frameId = requestAnimationFrame(frame); void stayAwake(); } };
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { theme(); if (ghost) rebuild(me.model, ghost.model).catch(failed); });
 
   await turn();
@@ -762,6 +791,6 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
       wanted = true;
       begin();
     },
-    pause() { wanted = false; cancelAnimationFrame(frameId); frameId = 0; release(); },
+    pause() { wanted = false; cancelAnimationFrame(frameId); frameId = 0; release(); void awake?.release(); awake = undefined; },
   };
 }

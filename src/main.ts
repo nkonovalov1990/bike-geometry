@@ -68,6 +68,7 @@ function drawStage() {
   if (view !== 'ride') ride?.pause();
   else if (!ride) return void loadRide();
   else {
+    more(false);
     setRide();
     return;
   }
@@ -103,6 +104,25 @@ function load3d() {
   })();
 }
 
+// On a phone the ride has the whole screen: its table opens over it, and the ride waits meanwhile.
+let before: typeof view = '2d';
+function more(open: boolean) {
+  $('#app').classList.toggle('details', open);
+  $('#ride').querySelector('[data-go="more"]')?.setAttribute('aria-expanded', String(open));
+}
+$('#ride').addEventListener('click', (e) => {
+  const at = e.target as Element, open = $('#app').classList.contains('details');
+  if (open && at.closest('button, .ride-view')) return drawStage(); // back to the ride, also by a tap on the picture
+  if (!at.closest('[data-go="more"]')) return;
+  more(true);
+  ride?.pause();
+});
+$('#leave').addEventListener('click', () => {
+  if (document.fullscreenElement) void document.exitFullscreen();
+  view = before;
+  update();
+});
+
 let loadingRide: Promise<void> | undefined;
 function loadRide() {
   const box = $('#ride');
@@ -120,6 +140,8 @@ function loadRide() {
     }
   })();
 }
+
+if (matchMedia('(pointer: coarse)').matches) document.addEventListener('gesturestart', (e) => e.preventDefault()); // Safari on iPhone pinches the page whatever the viewport says
 
 // The ride takes seconds to prepare, so that begins before the click: when the pointer comes to the button, and on laptops as soon as the page rests.
 for (const e of ['pointerenter', 'focus']) $('[data-view="ride"]').addEventListener(e, () => { if (!ride) loadRide(); }, { once: true });
@@ -416,6 +438,10 @@ $('input', paints).addEventListener('change', () => { picking = false; });
 $('.top .seg').addEventListener('click', (e) => {
   const v = (e.target as HTMLElement).dataset.view as typeof view | undefined;
   if (!v) return;
+  if (v === 'ride') {
+    if (view !== 'ride') before = view;
+    if (/Android/.test(navigator.userAgent)) document.documentElement.requestFullscreen?.().catch(() => {}); // hides the address bar; an iPhone cannot, and an iPad puts its own button over ours
+  }
   view = v;
   update();
   if (v === '3d') scene?.reframe(); // pressing 3D again also brings a lost bike back
