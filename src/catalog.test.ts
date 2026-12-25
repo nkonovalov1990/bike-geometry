@@ -16,7 +16,7 @@ describe('catalog', () => {
     expect(off(d.effectiveTopTube, at(c.tt, i))).toBeLessThan({ 'Shulz Кукисвумчорр 25-й километр': 23, 'Surly ECR 2016': 14 }[c.bike] ?? 8); // the seat angles of these two do not give their top tubes
     expect(off(d.wheelbase, at(c.wheelbase, i))).toBeLessThan(16);
     expect(off(d.forkLength, at(c.forkLength, i))).toBeLessThan(4);
-    expect(off(c.midStandover ? (p.topTubeFront.y + p.topTubeJoint.y) / 2 - p.groundY : d.standover, at(c.standover, i))).toBeLessThan(16);
+    expect(off(c.midStandover ? (p.topTubeFront.y + p.topTubeJoint.y) / 2 - p.groundY : d.standover, at(c.standover, i))).toBeLessThan(c.bike === 'Shulz Lucky Clover Low' ? 152 : 16); // its chart gives the standover of the plain Lucky Clover
     expect(b.forkOffset).toBeGreaterThan(24);
     expect(b.forkOffset).toBeLessThan(61);
   });
@@ -41,11 +41,24 @@ describe('catalog', () => {
       expect(Math.abs((p.topTubeFront.y + p.topTubeJoint.y) / 2 - p.groundY - standover), size).toBeLessThan(5);
     }
   });
-  it('slopes measured on the side photos of Surly', () => {
-    for (const [name, slope] of [['Straggler 56', 11.5], ['Preamble M', 3], ['Disc Trucker 700c 56', 6], ['Disc Trucker 26″ 52', 6.6]] as const) {
-      const b = MODELS.find((m) => m.name === `Surly ${name}`)!.base;
+  it('slopes measured on side photos and drawings', () => {
+    for (const [name, slope] of [
+      ['Omnium Cargo V3 M', 0.9], ['Omnium E-Cargo V3 XL', 0.8], ['Omnium Mini-Max V3 M', 0.5], ['Omnium E-Mini-Max V3 M', 0.5], ['Omnium Mini V3, V3.1 M', 0.5], ['Omnium Nano V1', 11.3], ['Omnium Day Ripper S/M', 7.9], ['Omnium Day Ripper Step Through', 32],
+      ['Shulz I Am Single S', 1], ['Shulz VHS Player S', 0], ['Shulz VHS Player L', 0], ['Shulz Лунный свет S', 5.5], ['Shulz Wanderer L', 11.8], ['Shulz Lone Ranger M', 20.2], ['Shulz Mom’s Favorite S/M', 20.4], ['Shulz The Tentacle', 3.9], ['Shulz Шмель', 10.1], ['Shulz Mountain Monster S', 24.9], ['Shulz Lucky Clover Low S', 30.4],
+      ['Surly Straggler 56', 11.5], ['Surly Preamble M', 3], ['Surly Disc Trucker 700c 56', 6], ['Surly Disc Trucker 26″ 52', 6.6],
+    ] as const) {
+      const b = MODELS.find((m) => m.name === name)!.base;
       expect(Math.abs(derived(b).topTubeAngle - slope), name).toBeLessThan(0.7);
     }
+  });
+  it('links made before the joints were known open every corrected bike', () => {
+    // the old Lucky Clover Low M was the plain M to the last number, so its links stay with the plain one
+    for (const m of MODELS) if (m.was !== undefined && m.name !== 'Shulz Lucky Clover Low M') {
+      const { headDrop: _, ...old } = { ...m.base, topTubeDrop: m.was };
+      expect(decode(encode({ base: old, locks: new Set() })).base.topTubeDrop, m.name).toBe(m.base.topTubeDrop);
+    }
+    const plain = MODELS.find((m) => m.name === 'Shulz Lucky Clover M')!.base;
+    expect(decode(encode({ base: plain, locks: new Set() })).base).toEqual(plain);
   });
   it('level frames are level, and links made before that open them so', () => {
     for (const [name, most] of [['Cross-Check 56', 1.5], ['Pacer 56', 1.5], ['Steamroller 56', 1], ['Long Haul Trucker 700c 58', 3], ['Midnight Special 58', 3], ['Straggler 650b 2013 54', 2], ['Pack Rat 58', 3], ['Disc Trucker 700c 56', 7]] as const) {
@@ -56,8 +69,8 @@ describe('catalog', () => {
       expect(decode(encode({ base: m.base, locks: new Set() })).base, name).toEqual(m.base);
     }
   });
-  it('every bike is found by its geometry; only Lucky Clover M has a twin', () => {
-    expect(MODELS.filter((m, i) => modelIndex({ ...m.base }) !== i).map((m) => m.name)).toEqual(['Shulz Lucky Clover Low M']);
+  it('every bike is found by its geometry; no twins', () => {
+    expect(MODELS.filter((m, i) => modelIndex({ ...m.base }) !== i).map((m) => m.name)).toEqual([]);
     expect(new Set(MODELS.map((m) => m.name)).size).toBe(MODELS.length);
   });
 });
