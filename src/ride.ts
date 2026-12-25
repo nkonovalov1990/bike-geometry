@@ -329,9 +329,9 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
       return now;
     }
     /** Lays the rider over joints anywhere in the world. */
-    put(j: THREE.Vector3[]) {
+    put(j: THREE.Vector3[], toes: readonly THREE.Vector3[]) {
       this.loose.position.copy(j[0]!);
-      this.figure.drape(j.map((p) => p.clone().sub(this.loose.position).multiplyScalar(1000)));
+      this.figure.drape(j.map((p) => p.clone().sub(this.loose.position).multiplyScalar(1000)), toes);
     }
     private lie({ bike, body, rest }: NonNullable<Ride['wreck']>) {
       const now = bike.knots.map((k) => new THREE.Vector3(k.x, k.y, k.z)), frame = ([a, b, r, l]: THREE.Vector3[]) => { const x = b!.clone().sub(a!).normalize(), y = r!.clone().sub(l!).cross(x).normalize(); return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y))); };
@@ -658,7 +658,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     camera.lookAt(ahead);
     if (visit?.now && visit.plan) {
       const m = mug(visit.plan, visit.u, visit.now, visit.sip, surface);
-      me.put(joints(visit.now, tall()));
+      me.put(joints(visit.now, tall()), visit.now.toes);
       cup.position.copy(m.at);
       cup.rotation.set(0, -m.yaw, m.tip, 'YXZ');
     }

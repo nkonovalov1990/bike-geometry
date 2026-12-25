@@ -162,8 +162,8 @@ export class Figure {
   }
   /** Where the joints are, in the order of JOINTS in fall.ts. */
   joints: THREE.Vector3[] = [];
-  /** Lays the limp body over thirteen points of that order. */
-  drape(p: THREE.Vector3[]) {
+  /** Lays the body over thirteen points of that order; `toes`: where the feet point, if it is not limp. */
+  drape(p: THREE.Vector3[], toes?: readonly THREE.Vector3[]) {
     const [hipR, hipL, topR, topL, head] = p as [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3], k = this.H / TALL;
     const right = topR.clone().sub(topL).normalize(), low = hipR.clone().add(hipL).multiplyScalar(0.5), high = topR.clone().add(topL).multiplyScalar(0.5);
     const turned = (o: THREE.Object3D, up: THREE.Vector3) => { const y = up.clone().normalize(), x = y.clone().cross(right).normalize(); o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y))); return x; };
@@ -176,7 +176,8 @@ export class Figure {
       this.place(leg[1]!, knee, ankle, right);
       this.place(arm[0]!, top, elbow, right);
       this.place(arm[1]!, elbow, wrist, right);
-      foot.position.copy(ankle).addScaledVector(turned(foot, shin), 85 * k).addScaledVector(shin, -85 * k);
+      if (toes) { const x = toes[n]!, z = x.clone().cross(V(0, 1, 0)).normalize(), y = z.clone().cross(x); foot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)); foot.position.copy(ankle).addScaledVector(x, 85 * k).addScaledVector(y, -85 * k); }
+      else foot.position.copy(ankle).addScaledVector(turned(foot, shin), 85 * k).addScaledVector(shin, -85 * k); // a limp foot stays square to its shin
       hand.position.copy(wrist);
       turned(hand, elbow.clone().sub(wrist));
     });
