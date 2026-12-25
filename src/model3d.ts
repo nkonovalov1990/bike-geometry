@@ -151,7 +151,7 @@ export function buildModel(b: Base, rider?: Rider, cockpit: Cockpit = DEFAULT_CO
   function diamond() {
     // Frame
     tube('headTube', [v(p.htTop), v(p.htBottom)], [20, 25]);
-    tube('topTube', [v(p.topTubeJoint), v(p.htTop)], [17, 17]);
+    tube('topTube', [v(p.topTubeJoint), v(p.topTubeFront)], [17, 17]);
     // The down tube meets the head tube higher up when the front tyre would touch it.
     let dtTop = p.htBottom;
     for (let k = 5; k <= b.headTube - 40 && distToLine(p.frontAxle, p.bb, dtTop) < p.frontRadius + 24 + TYRE_GAP; k += 5) dtTop = add(p.htBottom, up, k);

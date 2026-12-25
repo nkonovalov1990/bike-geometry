@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CHARTS, MODELS, modelIndex, toBase } from './catalog';
 import { derived, isValid, points } from './geometry';
 import { search } from './search';
+import { decode, encode } from './url';
 
 const at = (c: number | readonly number[] | undefined, i: number) => (typeof c === 'number' ? c : c?.[i]);
 
@@ -15,7 +16,7 @@ describe('catalog', () => {
     expect(off(d.effectiveTopTube, at(c.tt, i))).toBeLessThan({ 'Shulz Кукисвумчорр 25-й километр': 23, 'Surly ECR 2016': 14 }[c.bike] ?? 8); // the seat angles of these two do not give their top tubes
     expect(off(d.wheelbase, at(c.wheelbase, i))).toBeLessThan(16);
     expect(off(d.forkLength, at(c.forkLength, i))).toBeLessThan(4);
-    expect(off(c.midStandover ? (p.htTop.y + p.topTubeJoint.y) / 2 - p.groundY : d.standover, at(c.standover, i))).toBeLessThan(16);
+    expect(off(c.midStandover ? (p.topTubeFront.y + p.topTubeJoint.y) / 2 - p.groundY : d.standover, at(c.standover, i))).toBeLessThan(16);
     expect(b.forkOffset).toBeGreaterThan(24);
     expect(b.forkOffset).toBeLessThan(61);
   });
@@ -30,6 +31,30 @@ describe('catalog', () => {
   });
   it('shared links keep their bikes', () => {
     expect([0, 1, 2, 3, 4, 292].map((i) => MODELS[i]?.name)).toEqual(['Kona Dew Deluxe L', 'Surly Krampus M', 'Woom Original 5', 'Cube Hyde 54', 'Shulz Big Time S', 'Outleap Zenith 2025 58']);
+  });
+  it('Straggler 700c 2013: the published slopes of the top tube, wheelbases and standovers, all ten sizes', () => {
+    const rows = [['42', 12.5, 985.2, 729.8], ['46', 8, 988.4, 749.7], ['50', 3.7, 995.7, 768.5], ['52', 1.7, 1006, 777.3], ['54', 1.4, 1016.5, 791.7], ['56', 1.4, 1031.9, 809.4], ['58', 1.8, 1047, 828.7], ['60', 1.2, 1056.8, 846.1], ['62', 1.2, 1071.8, 865], ['64', 1.2, 1086.8, 877]] as const;
+    for (const [size, slope, wheelbase, standover] of rows) {
+      const b = MODELS.find((m) => m.name === `Surly Straggler 700c 2013 ${size}`)!.base, d = derived(b), p = points(b);
+      expect(Math.abs(d.topTubeAngle - slope), size).toBeLessThan(2);
+      expect(Math.abs(d.wheelbase - wheelbase), size).toBeLessThan(3);
+      expect(Math.abs((p.topTubeFront.y + p.topTubeJoint.y) / 2 - p.groundY - standover), size).toBeLessThan(5);
+    }
+  });
+  it('slopes measured on the side photos of Surly', () => {
+    for (const [name, slope] of [['Straggler 56', 11.5], ['Preamble M', 3], ['Disc Trucker 700c 56', 6], ['Disc Trucker 26″ 52', 6.6]] as const) {
+      const b = MODELS.find((m) => m.name === `Surly ${name}`)!.base;
+      expect(Math.abs(derived(b).topTubeAngle - slope), name).toBeLessThan(0.7);
+    }
+  });
+  it('level frames are level, and links made before that open them so', () => {
+    for (const [name, most] of [['Cross-Check 56', 1.5], ['Pacer 56', 1.5], ['Steamroller 56', 1], ['Long Haul Trucker 700c 58', 3], ['Midnight Special 58', 3], ['Straggler 650b 2013 54', 2], ['Pack Rat 58', 3], ['Disc Trucker 700c 56', 7]] as const) {
+      const m = MODELS.find((x) => x.name === `Surly ${name}`)!, { headDrop, ...old } = { ...m.base, topTubeDrop: m.was! };
+      expect(Math.abs(derived(m.base).topTubeAngle), name).toBeLessThan(most);
+      expect(headDrop, name).toBeGreaterThan(5);
+      expect(decode(encode({ base: old, locks: new Set() })).base, name).toEqual(m.base);
+      expect(decode(encode({ base: m.base, locks: new Set() })).base, name).toEqual(m.base);
+    }
   });
   it('every bike is found by its geometry; only Lucky Clover M has a twin', () => {
     expect(MODELS.filter((m, i) => modelIndex({ ...m.base }) !== i).map((m) => m.name)).toEqual(['Shulz Lucky Clover Low M']);

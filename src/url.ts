@@ -1,5 +1,5 @@
-import { MODELS } from './catalog';
-import { BASE_KEYS, DEFAULTS, RIM_SIZES, isFieldKey, isValid, type Base, type FieldKey } from './geometry';
+import { MODELS, renewed } from './catalog';
+import { BASE_KEYS, DEFAULTS, EXTRA_KEYS, RIM_SIZES, isFieldKey, isValid, type Base, type FieldKey } from './geometry';
 import { riderFrom, type Rider } from './fit';
 import { BAR_LIMITS, BAR_PRESETS, BAR_STYLES, COCKPIT_LIMITS, DEFAULT_COCKPIT, type BarDims, type Cockpit } from './model3d';
 import type { Align } from './render';
@@ -11,7 +11,7 @@ export type State = { base: Base; locks: Set<FieldKey>; rider?: Rider; cockpit?:
 export function encode(s: State): string {
   const p = new URLSearchParams();
   for (const k of BASE_KEYS) p.set(k, String(s.base[k]));
-  for (const k of ['nose', 'rack'] as const) if (s.base[k]) p.set(k, String(s.base[k]));
+  for (const k of EXTRA_KEYS) if (s.base[k]) p.set(k, String(s.base[k]));
   if (s.locks.size) p.set('lock', [...s.locks].join(','));
   if (s.rider) {
     p.set('h', String(s.rider.height));
@@ -43,7 +43,7 @@ export function decode(hash: string): State {
     const v = num(k);
     if (Number.isFinite(v) && (!k.startsWith('rim') || RIM_SIZES.some((r) => r.bsd === v))) base[k] = v;
   }
-  for (const k of ['nose', 'rack'] as const) if (num(k) > 0) base[k] = num(k);
+  for (const k of EXTRA_KEYS) if (num(k) > 0) base[k] = num(k);
   const locks = new Set((p.get('lock') ?? '').split(',').filter(isFieldKey));
   const rider = riderFrom(num('h'), num('inseam'));
   const inRange = (k: keyof typeof COCKPIT_LIMITS, fallback: number, step = 1) => {
@@ -66,7 +66,7 @@ export function decode(hash: string): State {
   };
   const color = p.get('color') ?? '', align = p.get('align'), view = p.get('view');
   return {
-    base: isValid(base) ? base : { ...DEFAULTS },
+    base: isValid(base) ? renewed(base) : { ...DEFAULTS },
     locks,
     ...(rider && { rider }),
     ...((Object.keys(cockpit) as (keyof Cockpit)[]).some((k) => (k === 'dims' ? JSON.stringify(cockpit.dims) !== JSON.stringify(DEFAULT_COCKPIT.dims) : cockpit[k] !== DEFAULT_COCKPIT[k])) && { cockpit }),

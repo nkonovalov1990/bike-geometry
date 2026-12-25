@@ -65,7 +65,7 @@ export function render(svg: SVGSVGElement, b: Base, warn: ReadonlySet<FieldKey> 
     text({ x: (p.axisGround.x + p.frontAxle.x) / 2, y: p.groundY - 35 }, `Trail ${num(d.trail)}`, 'middle', 'trail'),
     dim({ x: 40, y: p.groundY }, { x: 40, y: 0 }, `BB Height ${num(d.bbHeight)}`, { x: 60, y: p.groundY / 2 }, 'start', 'bbHeight'),
     ext(p.rearAxle, { x: p.rearAxle.x + 170, y: p.rearAxle.y }), ...tri ? [] : [arc(p.rearAxle, 130, 0, -d.chainstayAngle), (() => { const csAt = polar(p.rearAxle, 200, -d.chainstayAngle); return text({ x: csAt.x, y: csAt.y - 45 }, `${num(d.chainstayAngle)}°`, 'middle', 'chainstayAngle'); })()], // a triangle has no chainstay to measure
-    ext(p.topTubeJoint, { x: p.topTubeJoint.x + 170, y: p.topTubeJoint.y }), arc(p.topTubeJoint, 120, 0, d.topTubeAngle), (() => { const ttAt = polar(p.topTubeJoint, 160, 0); return text({ x: ttAt.x, y: ttAt.y - 40 }, `${num(d.topTubeAngle)}°`, 'middle', 'topTubeAngle'); })(),
+    ext(p.topTubeJoint, { x: p.topTubeJoint.x + 170, y: p.topTubeJoint.y }), arc(p.topTubeJoint, 120, 0, d.topTubeAngle), (() => { const ttAt = polar(p.topTubeJoint, 85, 0); return text({ x: ttAt.x, y: ttAt.y - 40 }, `${num(d.topTubeAngle)}°`, 'middle', 'topTubeAngle'); })(),
     dim(ground(0), p.standoverTop, `Standover ${num(d.standover)}`, { x: 20, y: standoverY }, 'start', 'standover'),
     dim({ x: p.rearAxle.x, y: wbY }, { x: p.frontAxle.x, y: wbY }, `Wheelbase ${num(d.wheelbase)}`, { x: d.wheelbase / 2 + p.rearAxle.x, y: wbY + 15 }, 'middle', 'wheelbase'),
     dim({ x: rearEdge.x, y: tlY }, { x: frontEdge.x, y: tlY }, `Length ${num(d.totalLength)}`, { x: (rearEdge.x + frontEdge.x) / 2, y: tlY + 15 }, 'middle', 'totalLength'),

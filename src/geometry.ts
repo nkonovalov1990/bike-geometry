@@ -3,8 +3,10 @@ export const DERIVED_KEYS = ['forkLength', 'trail', 'wheelbase', 'totalLength', 
 export type BaseKey = (typeof BASE_KEYS)[number];
 export type DerivedKey = (typeof DERIVED_KEYS)[number];
 export type FieldKey = BaseKey | DerivedKey;
-/** `nose`: how far ahead of the bar's own axis the front wheel is steered, over a rod; `rack`: length of the platform over the front wheel. Both mm. */
-export type Base = Record<BaseKey, number> & { nose?: number; rack?: number };
+/** `nose`: how far ahead of the bar's own axis the front wheel is steered, over a rod; `rack`: length of the platform over the front wheel;
+ * `headDrop`: how far below the top of the head tube the top tube meets it, along the head tube. All mm. */
+export type Base = Record<BaseKey, number> & { nose?: number; rack?: number; headDrop?: number };
+export const EXTRA_KEYS = ['nose', 'rack', 'headDrop'] as const;
 export type Pt = { x: number; y: number };
 
 // Base params the solver may change; the rest change only by direct input.
@@ -59,7 +61,7 @@ export function points(b: Base) {
   const onSeat = (d: number): Pt => ({ x: -d * Math.cos(s), y: d * Math.sin(s) });
   const rearAxle = { x: -Math.sqrt(b.chainstay ** 2 - b.bbDrop ** 2), y: b.bbDrop }, tri = isTriangle(b);
   // the tube you step over: from the seat tube to the head tube or, on a triangle, from the rear axle to the lower joint of the front tube
-  const topTubeJoint = tri ? rearAxle : onSeat(b.seatTube - b.topTubeDrop), topTubeFront = along(tri ? b.headTube : 0);
+  const topTubeJoint = tri ? rearAxle : onSeat(b.seatTube - b.topTubeDrop), topTubeFront = along(tri ? b.headTube : Math.min(b.headDrop ?? 0, b.headTube)); // the head tube may be shortened by hand
   // with a nose the fork turns in a second, short head tube at the end of a beam, and the first one runs down to that beam
   const nose = b.nose ?? 0, ahead = (q: Pt): Pt => ({ x: q.x + nose, y: q.y });
   const steerTop = nose ? ahead(along(b.headTube + b.lowerStack - 45)) : along(0);
@@ -95,7 +97,7 @@ export function frameLines(b: Base): { frame: [Pt, Pt][]; fork: [Pt, Pt][] } {
   const p = points(b), fork: [Pt, Pt][] = [[p.htBottom, p.crown], [p.crown, p.frontAxle]];
   if (isTriangle(b)) return { frame: [[p.rearAxle, p.elbow], [p.elbow, p.htTop], [p.rearAxle, p.htBottom], [p.standoverTop, p.bb], [p.htTop, p.htBottom]], fork };
   if (b.nose) fork[0] = [p.steerTop, p.crown];
-  return { frame: [[p.rearAxle, p.bb], [p.rearAxle, p.stayJoint], [p.bb, p.seatTop], [p.topTubeJoint, p.htTop], [p.bb, b.nose ? p.steerTop : p.htBottom], [p.htTop, p.htBottom], ...(b.rack ? [p.rack] : [])], fork };
+  return { frame: [[p.rearAxle, p.bb], [p.rearAxle, p.stayJoint], [p.bb, p.seatTop], [p.topTubeJoint, p.topTubeFront], [p.bb, b.nose ? p.steerTop : p.htBottom], [p.htTop, p.htBottom], ...(b.rack ? [p.rack] : [])], fork };
 }
 
 export function derived(b: Base): Record<DerivedKey, number> {
@@ -120,7 +122,7 @@ export function isValid(b: Base): boolean {
   if (!BASE_KEYS.every((k) => Number.isFinite(b[k]))) return false;
   if (![b.headAngle, b.seatAngle].every((a) => a > 45 && a <= 90)) return false;
   if (![b.headTube, b.chainstay, b.seatTube, b.rimFront, b.rimRear, b.tireFront, b.tireRear].every((v) => v > 0)) return false;
-  if (![b.nose ?? 0, b.rack ?? 0].every((v) => v >= 0 && v <= 1500)) return false;
+  if (!EXTRA_KEYS.every((k) => (b[k] ?? 0) >= 0 && (b[k] ?? 0) <= 1500)) return false;
   if (b.topTubeDrop < 0 || b.topTubeDrop >= b.seatTube) return false;
   if (b.chainstay <= Math.abs(b.bbDrop)) return false;
   const d = derived(b);
