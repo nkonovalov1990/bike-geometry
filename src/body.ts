@@ -13,15 +13,20 @@ const smoother = (x: number, a: number, b: number) => { const t = clamp((x - a) 
 const melt = (a: number, b: number, k: number) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
 const carve = (a: number, b: number, k: number) => -melt(-a, b, k);
 
-// ---------- the pose it is sculpted in ----------
-const LEAN = 0.86, UP: P3 = [Math.cos(LEAN), Math.sin(LEAN), 0], FRONT: P3 = [UP[1], -UP[0], 0], BACK_LEN = TORSO * TALL;
-const SHOULDER = along([0, 0, 0], UP, BACK_LEN), HEAD: P3 = [SHOULDER[0] + UP[0] * 88 + 58, SHOULDER[1] + UP[1] * 88 + 112, 0];
-const hipR: P3 = [0, -15, 92], knee = along(hipR, [0.84, -0.54, 0], 0.245 * TALL), ankle = along(knee, [-0.12, -1, 0], 0.246 * TALL);
-const armR: P3 = [SHOULDER[0], SHOULDER[1], 165], elbow = along(armR, [0.55, -0.8, 0.2], UPPER_ARM * TALL), wrist = along(elbow, [0.86, -0.5, 0.05], FOREARM * TALL);
-const left = ({ a, b }: Limb): Limb => ({ a: [a[0], a[1], -a[2]], b: [b[0], b[1], -b[2]] });
-const thigh = { a: hipR, b: knee }, calf = { a: knee, b: ankle }, upper = { a: armR, b: elbow }, fore = { a: elbow, b: wrist };
-/** Bones in the order of the skin's indices: trunk, head, then right and left thigh, calf, upper arm, forearm. */
-export const BONES: Limb[] = [{ a: [0, 0, 0], b: SHOULDER }, { a: HEAD, b: [HEAD[0], HEAD[1] + 1, 0] }, thigh, left(thigh), calf, left(calf), upper, left(upper), fore, left(fore)];
+// ---------- the poses it is sculpted in: on the bike, and on its feet ----------
+type Stance = { lean: number; round: number; low: number; head: P3; thigh: P3; calf: P3; upper: P3; fore: P3; deltoid: number; hem: number; waist: number /* of the shirt and of the shorts, shares of the back */ };
+const RIDING: Stance = { lean: 0.86, round: 30, low: -15, head: [58, 112, 0], thigh: [0.84, -0.54, 0], calf: [-0.12, -1, 0], upper: [0.55, -0.8, 0.2], fore: [0.86, -0.5, 0.05], deltoid: -0.06, hem: 0.02, waist: 0.12 };
+const UPRIGHT: Stance = { lean: 1.49, round: 12, low: 0, head: [33, 112, 0], thigh: [0, -1, 0.1], calf: [-0.06, -1, 0], upper: [0.05, -1, 0.45], fore: [0.3, -1, 0.35], deltoid: 0, hem: -0.015, waist: 0.035 }; // arms and legs apart, or the skin between them would weld
+const BACK_LEN = TORSO * TALL, left = ({ a, b }: Limb): Limb => ({ a: [a[0], a[1], -a[2]], b: [b[0], b[1], -b[2]] });
+function skeleton(o: Stance) {
+  const up: P3 = [Math.cos(o.lean), Math.sin(o.lean), 0], shoulder = along([0, 0, 0], up, BACK_LEN), head: P3 = [shoulder[0] + up[0] * 88 + o.head[0], shoulder[1] + up[1] * 88 + o.head[1], 0];
+  const hip: P3 = [0, o.low, 92], knee = along(hip, o.thigh, 0.245 * TALL), ankle = along(knee, o.calf, 0.246 * TALL), arm: P3 = [shoulder[0], shoulder[1], 165], elbow = along(arm, o.upper, UPPER_ARM * TALL), wrist = along(elbow, o.fore, FOREARM * TALL);
+  const thigh = { a: hip, b: knee }, calf = { a: knee, b: ankle }, upper = { a: arm, b: elbow }, fore = { a: elbow, b: wrist };
+  /** Bones in the order of the skin's indices: trunk, head, then right and left thigh, calf, upper arm, forearm. */
+  const bones: Limb[] = [{ a: [0, 0, 0], b: shoulder }, { a: head, b: [head[0], head[1] + 1, 0] }, thigh, left(thigh), calf, left(calf), upper, left(upper), fore, left(fore)];
+  return { up, shoulder, head, thigh, calf, upper, fore, bones };
+}
+export const BONES = skeleton(RIDING).bones, FEET = skeleton(UPRIGHT).bones;
 
 // ---------- the naked shape ----------
 type Rows = readonly (readonly number[])[];
@@ -50,20 +55,29 @@ function axis({ a, b }: Limb) {
   const at = (s: number, back: number, side: number): P3 => [a[0] + y.x * s * len + x.x * back + z.x * side, a[1] + y.y * s * len + x.y * back + z.y * side, a[2] + y.z * s * len + x.z * back + z.z * side];
   return { len, at, share: () => ((px - a[0]) * y.x + (py - a[1]) * y.y + (pz - a[2]) * y.z) / len, around: () => Math.atan2((px - a[0]) * z.x + (py - a[1]) * z.y + (pz - a[2]) * z.z, (px - a[0]) * x.x + (py - a[1]) * x.y + (pz - a[2]) * x.z), off: (s: number) => { const q = clamp(s) * len; return len3(px - a[0] - y.x * q, py - a[1] - y.y * q, pz - a[2] - y.z * q); } };
 }
-const THIGH = axis(thigh), CALF = axis(calf), UPPER = axis(upper), FORE = axis(fore), NECK = axis({ a: along(SHOULDER, UP, 10), b: HEAD });
 /** A muscle: a spindle between two places of a limb. */
 function muscle(L: ReturnType<typeof axis>, s0: number, s1: number, back: number, side: number, r: number) {
   const a = L.at(s0, back, side), b = L.at(s1, back, side), dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], l2 = dx * dx + dy * dy + dz * dz;
   return () => { const t = clamp(((px - a[0]) * dx + (py - a[1]) * dy + (pz - a[2]) * dz) / l2); return len3(px - a[0] - dx * t, py - a[1] - dy * t, pz - a[2] - dz * t) - r * (0.45 + 0.55 * Math.sin(Math.PI * (0.12 + 0.76 * t))); };
 }
-const LEG = [muscle(THIGH, 0.15, 0.86, -34, 22, 50), muscle(THIGH, 0.4, 0.93, -26, -26, 42), muscle(THIGH, 0.1, 0.85, 34, 6, 50)]; // outer and inner quadriceps, hamstring
-const SHANK = [muscle(CALF, 0.04, 0.52, 24, 15, 36), muscle(CALF, 0.04, 0.58, 24, -16, 38), muscle(CALF, 0.1, 0.8, -16, 8, 27)]; // two heads of the calf, shin
-const BICEPS = [muscle(UPPER, 0.25, 0.92, -18, 0, 33), muscle(UPPER, 0.12, 0.8, 18, 6, 36), muscle(UPPER, -0.06, 0.42, 0, 8, 50)], FOREARMS = [muscle(FORE, -0.05, 0.55, -4, 14, 30), muscle(FORE, 0, 0.6, 8, -12, 29)];
-const patella = THIGH.at(0.99, -34, 0), bone = CALF.at(0.985, 0, 0), olecranon = UPPER.at(1, 14, 0);
-
-/** A point of the trunk: share of the back, mm to the front. */
-const inside = (s: number, f: number) => { const q = f - 30 * Math.sin(Math.PI * clamp(s)); return [UP[0] * s * BACK_LEN + FRONT[0] * q, UP[1] * s * BACK_LEN + FRONT[1] * q] as const; };
-const BLADE = inside(0.82, -44), CHEST = inside(0.74, 42), SEAT = inside(-0.08, -34), NAPE = inside(1, -18), blob = (p: readonly [number, number], z: number, r: number) => ball(p[0], p[1], z, r);
+/** Everything the fields below ask about a pose. */
+function posed(o: Stance) {
+  const { up: UP, shoulder, head, thigh, calf, upper, fore } = skeleton(o), FRONT: P3 = [UP[1], -UP[0], 0], ROUND = o.round;
+  const THIGH = axis(thigh), CALF = axis(calf), UPPER = axis(upper), FORE = axis(fore), NECK = axis({ a: along(shoulder, UP, 10), b: head });
+  /** A point of the trunk: share of the back, mm to the front. */
+  const inside = (s: number, f: number) => { const q = f - ROUND * Math.sin(Math.PI * clamp(s)); return [UP[0] * s * BACK_LEN + FRONT[0] * q, UP[1] * s * BACK_LEN + FRONT[1] * q] as const; };
+  return {
+    HEM: o.hem, WAIST: o.waist, UP, FRONT, ROUND, THIGH, CALF, UPPER, FORE, NECK,
+    LEG: [muscle(THIGH, 0.15, 0.86, -34, 22, 50), muscle(THIGH, 0.4, 0.93, -26, -26, 42), muscle(THIGH, 0.1, 0.85, 34, 6, 50)], // outer and inner quadriceps, hamstring
+    SHANK: [muscle(CALF, 0.04, 0.52, 24, 15, 36), muscle(CALF, 0.04, 0.58, 24, -16, 38), muscle(CALF, 0.1, 0.8, -16, 8, 27)], // two heads of the calf, shin
+    BICEPS: [muscle(UPPER, 0.25, 0.92, -18, 0, 33), muscle(UPPER, 0.12, 0.8, 18, 6, 36), muscle(UPPER, o.deltoid, 0.42, 0, 8, 50)], FOREARMS: [muscle(FORE, -0.05, 0.55, -4, 14, 30), muscle(FORE, 0, 0.6, 8, -12, 29)],
+    patella: THIGH.at(0.99, -34, 0), bone: CALF.at(0.985, 0, 0), olecranon: UPPER.at(1, 14, 0),
+    BLADE: inside(0.82, -44), CHEST: inside(0.74, 42), SEAT: inside(-0.08, -34), NAPE: inside(1, -18),
+  };
+}
+const blob = (p: readonly [number, number], z: number, r: number) => ball(p[0], p[1], z, r);
+let { HEM, WAIST, UP, FRONT, ROUND, THIGH, CALF, UPPER, FORE, NECK, LEG, SHANK, BICEPS, FOREARMS, patella, bone, olecranon, BLADE, CHEST, SEAT, NAPE } = posed(RIDING);
+const take = (o: Stance) => { ({ HEM, WAIST, UP, FRONT, ROUND, THIGH, CALF, UPPER, FORE, NECK, LEG, SHANK, BICEPS, FOREARMS, patella, bone, olecranon, BLADE, CHEST, SEAT, NAPE } = posed(o)); };
 const FAR = 170; // no muscle reaches this far from its bone
 
 const enum Part { trunk, neck, thigh, calf, upper, fore }
@@ -72,7 +86,7 @@ let part: Part = Part.trunk, tBody = 0, fBody = 0, sThigh = 0, sCalf = 0, sUpper
 function body(): number {
   const x = px, y = py;
   tBody = (x * UP[0] + y * UP[1]) / BACK_LEN;
-  fBody = x * FRONT[0] + y * FRONT[1] + 30 * Math.sin(Math.PI * clamp(tBody)); // a rounded back
+  fBody = x * FRONT[0] + y * FRONT[1] + ROUND * Math.sin(Math.PI * clamp(tBody)); // a rounded back
   const t = clamp(tBody, -0.2, 1.06), over = (tBody - t) * BACK_LEN, w = tWide(t), depth = fBody > 0 ? tFront(t) : tBack(t), k = len3(fBody / depth, pz / w, 0), g = len3(fBody / (depth * depth), pz / (w * w), 0);
   let trunk = g < 1e-9 ? -60 : (k * (k - 1)) / g;
   if (over) trunk = Math.hypot(Math.max(trunk + 40, 0), over) - 40;
@@ -105,7 +119,7 @@ function body(): number {
 
 // ---------- clothes ----------
 export const WEAR = ['skin', 'top', 'shorts', 'shoe'] as const;
-const HEM = 0.02, SLEEVE = 0.6, LEGS = 0.7, SOCK = 0.62;
+const SLEEVE = 0.6, LEGS = 0.7, SOCK = 0.62;
 const ripple = (x: number) => { const s = 0.5 + 0.5 * Math.sin(x); return s * s * (3 - 2 * s) - 0.5; }; // folds: narrow ridges, wide valleys
 /** Distances to skin, jersey with socks, shorts and wrist straps. */
 function wear(d: number, into: Float32Array, at: number, count: number) {
@@ -126,7 +140,7 @@ function wear(d: number, into: Float32Array, at: number, count: number) {
   const jersey = Math.max(d - loose, armed ? (s - SLEEVE) * UPPER.len : part === Part.calf ? 60 : Math.max((HEM - tBody) * BACK_LEN, neckline, fBody - tFront(tBody) - 26 - 400 * smoother(tBody, 0.3, 0.5)));
   const sock = part === Part.calf ? Math.max(d - 3.5 - 0.9 * Math.sin(sCalf * 190) * smoother(sCalf, 0.72, 0.75), (SOCK - sCalf) * CALF.len, (sCalf - 1.03) * CALF.len) : 60;
   const crease = part === Part.thigh || part === Part.trunk ? 4 * ripple((sThigh * THIGH.len) / 10 + 1.4 * Math.sin(THIGH.around() * 2)) * smoother(sThigh, 0.42, 0.05) * smoother(sThigh, -0.25, 0) : 0;
-  const shorts = armed || part === Part.neck ? 60 : Math.max(d - 3.5 - crease, (tBody - 0.12) * BACK_LEN, ((part === Part.calf ? 1 : sThigh) - LEGS) * THIGH.len);
+  const shorts = armed || part === Part.neck ? 60 : Math.max(d - 3.5 - crease, (tBody - WAIST) * BACK_LEN, ((part === Part.calf ? 1 : sThigh) - LEGS) * THIGH.len);
   const strap = part === Part.fore ? Math.max(d - 5, (0.8 - sFore) * FORE.len, (sFore - 0.9) * FORE.len) : 60;
   into[at] = Math.max(d, hidden); into[at + count] = Math.min(jersey, sock); into[at + 2 * count] = shorts; into[at + 3 * count] = strap;
 }
@@ -205,9 +219,9 @@ const marked = (g: THREE.BufferGeometry, shorts: boolean) => {
 
 const NEXT = [[1, 2, 3, 6, 7], [0], [0, 4], [0, 5], [2], [3], [0, 8], [0, 9], [6], [7]], THICK = [110, 60, 72, 72, 44, 44, 46, 46, 32, 32];
 /** Which bones carry a vertex: the nearest one, sharing with its neighbours around the joint. */
-function rig(g: THREE.BufferGeometry) {
-  const p = g.attributes.position!, n = p.count, index = new Uint16Array(n * 4), weight = new Float32Array(n * 4), far = new Float32Array(BONES.length);
-  const lines = BONES.map(({ a, b }) => { const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const; return { a, d, l2: d[0] ** 2 + d[1] ** 2 + d[2] ** 2 }; });
+function rig(g: THREE.BufferGeometry, bones = BONES, shirt = false) {
+  const p = g.attributes.position!, n = p.count, index = new Uint16Array(n * 4), weight = new Float32Array(n * 4), far = new Float32Array(bones.length);
+  const lines = bones.map(({ a, b }) => { const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const; return { a, d, l2: d[0] ** 2 + d[1] ** 2 + d[2] ** 2 }; });
   for (let i = 0; i < n; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     let near = 0;
@@ -216,7 +230,7 @@ function rig(g: THREE.BufferGeometry) {
       far[k] = Math.hypot(x - a[0] - d[0] * t, y - a[1] - d[1] * t, z - a[2] - d[2] * t) - THICK[k]!;
       if (far[k]! < far[near]!) near = k;
     });
-    const picks = [near, ...NEXT[near]!].map((k) => [k, Math.exp((far[near]! - far[k]!) / 20)] as const).sort((a, b) => b[1] - a[1]).slice(0, 4), sum = picks.reduce((s, [, w]) => s + w, 0);
+    const picks = [near, ...NEXT[near]!].map((k) => [k, Math.exp((far[near]! - far[k]!) / 20) * (shirt && (k === 2 || k === 3) ? 0.15 : 1)] as const).sort((a, b) => b[1] - a[1]).slice(0, 4), sum = picks.reduce((s, [, w]) => s + w, 0);
     picks.forEach(([k, w], c) => { index[i * 4 + c] = k; weight[i * 4 + c] = w / sum; });
   }
   g.setAttribute('skinIndex', new THREE.BufferAttribute(index, 4));
@@ -261,16 +275,26 @@ const hair = (d: number) => Math.max(d - 6 - 1.6 * Math.sin(pz / 4 + px / 9) * M
 
 type Head = 'skin' | 'top' | 'shoe' | 'hair';
 export type Sculpture = { body: Record<(typeof WEAR)[number], THREE.BufferGeometry>; head: Record<Head, THREE.BufferGeometry> };
+function dressed(min: [number, number], max: [number, number], deep: number, bones = BONES): Sculpture['body'] {
+  const made = mesh(min, max, deep, 10, WEAR.length, 34, (into, at, count) => { const d = body(); wear(d, into, at, count); return d; });
+  return Object.fromEntries(WEAR.map((name, i) => [name, rig(name === 'top' || name === 'shorts' ? marked(geometry(made[i]!), name === 'shorts') : geometry(made[i]!), bones, bones !== BONES && name === 'top')])) as Sculpture['body'];
+}
+/** The same body standing, `upright.bin`: bent upright by its bones alone, the riding one has cushions for shoulders and a shirt with tails. */
+export function standing(): Sculpture['body'] {
+  take(UPRIGHT);
+  const made = dressed([-280, -960], [280, 700], 500, FEET);
+  take(RIDING);
+  return made;
+}
 /** Two seconds of work: the site loads its result, `rider.bin`; the test of this file writes it anew when it is deleted. */
 export function sculpture(): Sculpture {
-  const parts = mesh([-190, -760], [900, 640], 300, 10, WEAR.length, 34, (into, at, count) => { const d = body(); wear(d, into, at, count); return d; });
   const [skin, top, shoe, tuft] = mesh([-164, -124], [140, 148], 116, 4.6, 4, 34, (into, at, count) => {
     const d = face(), h = helmet(), l = liner();
     into[at] = d; into[at + count] = h; into[at + 2 * count] = l; into[at + 3 * count] = hair(d);
     return Math.abs(d) < Math.abs(h) ? d : h;
   }) as [Mesh, Mesh, Mesh, Mesh];
   return {
-    body: Object.fromEntries(WEAR.map((name, i) => [name, rig(name === 'top' || name === 'shorts' ? marked(geometry(parts[i]!), name === 'shorts') : geometry(parts[i]!))])) as Sculpture['body'],
+    body: dressed([-190, -760], [900, 640], 300),
     head: { skin: geometry(skin), top: geometry(top), shoe: geometry(shoe), hair: geometry(tuft) },
   };
 }
@@ -279,10 +303,10 @@ export function sculpture(): Sculpture {
 const FIELDS = [['position', 3, 32], ['normal', 3, 512], ['uv', 2, 512], ['skinIndex', 4, 1], ['skinWeight', 4, 1024], ['mark', 3, 32]] as const;
 const parts = ({ body, head }: Sculpture) => [...WEAR.map((k) => body[k]), ...HEAD_PARTS.map((k) => head[k])];
 const HEAD_PARTS = ['skin', 'top', 'shoe', 'hair'] as const;
-export function pack(form: Sculpture): Int16Array<ArrayBuffer> {
+export function pack(form: Sculpture | Sculpture['body']): Int16Array<ArrayBuffer> {
   const out: number[] = [];
   const put = (a: ArrayLike<number>, size: number, scale: number) => { for (let c = 0; c < size; c++) for (let i = c, last = 0; i < a.length; i += size) { const v = Math.round(Math.max(-1000, Math.min(1000, a[i]!)) * scale); out.push(v - last); last = v; } };
-  for (const g of parts(form)) {
+  for (const g of 'body' in form ? parts(form) : WEAR.map((k) => form[k])) {
     const index = g.index!.array, fields = FIELDS.filter(([name]) => g.attributes[name]);
     out.push(g.attributes.position!.count & 0xffff, index.length & 0xffff, index.length >> 16, fields.reduce((bits, f) => bits | (1 << FIELDS.indexOf(f)), 0));
     for (const [name, size, scale] of fields) put(g.attributes[name]!.array, size, scale);
@@ -290,6 +314,7 @@ export function pack(form: Sculpture): Int16Array<ArrayBuffer> {
   }
   return Int16Array.from(out);
 }
+/** The standing body comes without a head: it wears the one it has. */
 export function unpack(file: Int16Array): Sculpture {
   let at = 0;
   const read = () => {
@@ -304,5 +329,5 @@ export function unpack(file: Int16Array): Sculpture {
     for (let c = 0; c < 3; c++) for (let i = c, v = 0; i < length; i += 3) index[i] = v = (v + file[at++]!) & 0xffff;
     return g.setIndex(new THREE.BufferAttribute(index, 1));
   };
-  return { body: Object.fromEntries(WEAR.map((k) => [k, read()])), head: Object.fromEntries(HEAD_PARTS.map((k) => [k, read()])) } as Sculpture;
+  return { body: Object.fromEntries(WEAR.map((k) => [k, read()])), head: Object.fromEntries(HEAD_PARTS.filter(() => at < file.length).map((k) => [k, read()])) } as Sculpture;
 }

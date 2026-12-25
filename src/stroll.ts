@@ -11,10 +11,10 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z), polar
 const near = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 
 /** What moves the body, right before left; knees and elbows follow. */
-export type Body = { hip: THREE.Vector3; chest: THREE.Vector3; head: THREE.Vector3; yaw: number; ankles: [THREE.Vector3, THREE.Vector3]; wrists: [THREE.Vector3, THREE.Vector3]; toes: [THREE.Vector3, THREE.Vector3] /* where the feet point */; twist: readonly [hips: number, shoulders: number, drop: number] /* turned and tipped against `yaw` */ };
+export type Body = { hip: THREE.Vector3; chest: THREE.Vector3; head: THREE.Vector3; yaw: number; ankles: [THREE.Vector3, THREE.Vector3]; wrists: [THREE.Vector3, THREE.Vector3]; toes: [THREE.Vector3, THREE.Vector3] /* where the feet point */; twist: readonly [hips: number, shoulders: number, drop: number] /* turned and tipped against `yaw` */; tall: number /* 0 bent as on the bike, 1 upright */ };
 export type Plan = { path: (Spot & { s: number })[]; long: number; seat: number; side: number; yaw: number; cup: THREE.Vector3; cupHand: 0 | 1 };
 
-const OFF = 1.3, TEMPO = 1.85, SIT = 1.5, STEP = 0.7, GRAB = 1, HELD = 1.9; // seconds off the bike, steps a second, seconds into the chair, m, seconds until the mug is reached and brought back
+const OFF = 1.3, TEMPO = 1.8, SIT = 1.5, STEP = 0.64, GRAB = 1, HELD = 1.9; // seconds off the bike, steps a second, seconds into the chair, m, seconds until the mug is reached and brought back
 const RINGS = [2.65, 3.6, 4.6], INNER = 1.28; // the ways around the chairs, wider ones around a bike that stands close; and around the fire
 /** Free gaps between the chairs and the chairs beside them. */
 const WAYS = [0, 1, 2, 3, 4].filter((g) => !TABLES.some((t) => t === g)).flatMap((g) => [[g, g], [g, (g + 1) % 5]] as const);
@@ -60,7 +60,7 @@ export function along(p: Pick<Plan, 'path' | 'long'>, s: number): Spot {
 }
 const blend = (a: Body, b: Body, t: number): Body => {
   const mix = (p: THREE.Vector3, q: THREE.Vector3) => p.clone().lerp(q, t);
-  return { hip: mix(a.hip, b.hip), chest: mix(a.chest, b.chest), head: mix(a.head, b.head), yaw: a.yaw + near(b.yaw - a.yaw) * t, ankles: [mix(a.ankles[0], b.ankles[0]), mix(a.ankles[1], b.ankles[1])], wrists: [mix(a.wrists[0], b.wrists[0]), mix(a.wrists[1], b.wrists[1])], toes: [mix(a.toes[0], b.toes[0]), mix(a.toes[1], b.toes[1])], twist: [0, 1, 2].map((i) => a.twist[i]! + (b.twist[i]! - a.twist[i]!) * t) as [number, number, number] };
+  return { hip: mix(a.hip, b.hip), chest: mix(a.chest, b.chest), head: mix(a.head, b.head), yaw: a.yaw + near(b.yaw - a.yaw) * t, ankles: [mix(a.ankles[0], b.ankles[0]), mix(a.ankles[1], b.ankles[1])], wrists: [mix(a.wrists[0], b.wrists[0]), mix(a.wrists[1], b.wrists[1])], toes: [mix(a.toes[0], b.toes[0]), mix(a.toes[1], b.toes[1])], twist: [0, 1, 2].map((i) => a.twist[i]! + (b.twist[i]! - a.twist[i]!) * t) as [number, number, number], tall: a.tall + (b.tall - a.tall) * t };
 };
 /** A smooth curve through [when, value] pairs. */
 const curve = (at: number, rows: readonly (readonly [number, number])[]) => { const i = Math.max(1, rows.findIndex(([t]) => t >= at)), [t0, a] = rows[i - 1]!, [t1, b] = rows[i]!; return a + (b - a) * smooth(at, t0, t1); };
@@ -97,10 +97,10 @@ function walking(p: Plan, beat: number, back: boolean, H: number, ground: Ground
   const high = -Math.log([...room, 0.078 * k + leg].reduce((sum, h) => sum + Math.exp(-90 * h), 0)) / 90; // as high as the legs let the hips, without a jerk where one takes over from the other
   const spot = (fore: number, up: number, out: number) => base.clone().addScaledVector(me.f, fore).addScaledVector(me.r, out).setY(base.y + up), lean = 0.03 + 0.02 * full;
   const arm = (i: 0 | 1): THREE.Vector3 => { // against the leg of its side; the elbow bends as the hand comes forward
-    const out = i ? -1 : 1, fore = -out * swing, a = 0.06 + 0.34 * fore, b = a + 0.3 + 0.2 * fore * full, turn = spun(me, twist[1]).multiplyScalar(out * 0.165 * k), hang = H * 0.186 * Math.cos(a) + H * 0.197 * Math.cos(b);
+    const out = i ? -1 : 1, fore = -out * swing, a = 0.02 + 0.24 * fore, b = a + 0.24 + 0.14 * fore * full, turn = spun(me, twist[1]).multiplyScalar(out * 0.165 * k), hang = H * 0.186 * Math.cos(a) + H * 0.197 * Math.cos(b);
     return spot(lean + H * (0.186 * Math.sin(a) + 0.197 * Math.sin(b)), high + 0.299 * H - hang, out * 0.05 * k).add(turn);
   };
-  return { hip: spot(0, high, 0), chest: spot(lean, high + 0.299 * H, -0.008 * side), head: spot(lean + 0.04, high + 0.299 * H + 0.2 * k, -0.01 * side), yaw: me.yaw, ankles: [feet[0].ankle, feet[1].ankle], wrists: [arm(0), arm(1)], toes: [feet[0].toes, feet[1].toes], twist };
+  return { hip: spot(0, high, 0), chest: spot(lean, high + 0.299 * H, -0.008 * side), head: spot(lean + 0.04, high + 0.299 * H + 0.2 * k, -0.01 * side), yaw: me.yaw, ankles: [feet[0].ankle, feet[1].ankle], wrists: [arm(0), arm(1)], toes: [feet[0].toes, feet[1].toes], twist, tall: 1 };
 }
 /** The way to the right of a body turned by `by`. */
 const spun = ({ f, r }: { f: THREE.Vector3; r: THREE.Vector3 }, by: number) => r.clone().multiplyScalar(Math.cos(by)).addScaledVector(f, -Math.sin(by));
@@ -110,7 +110,7 @@ function sitting(p: Plan, t: number, sip: number, H: number, ground: Ground): Bo
   const way = p.cupHand ? -1 : 1, reach = smooth(t, 0.15, GRAB) * (1 - smooth(t, GRAB + 0.05, HELD)), have = smooth(t, GRAB + 0.05, HELD), hip = CHAIR + 0.15, back = 0.3 - 0.1 * reach, torso = 0.3 * H, chest = spot(hip + torso * Math.sin(back), 0.46 + torso * Math.cos(back), way * 0.17 * reach);
   const head = chest.clone().add(spot(hip - 0.05, 0.2 * k, 0)).sub(spot(hip, 0, 0)), rest = (side: number) => spot(CHAIR - 0.06, 0.69, side * 0.3), mug = rest(way).lerp(spot(CHAIR - 0.12, 0.8, way * 0.2), have);
   mug.lerp(V(p.cup.x, y + p.cup.y + 0.03, p.cup.z).addScaledVector(right, -way * 0.05), reach).lerp(head.clone().add(spot(hip - 0.17, -0.09, way * 0.05)).sub(spot(hip, 0, 0)), sip);
-  return { hip: spot(hip, 0.46, 0), chest, head, yaw, ankles: [spot(hip - 0.5, 0.078 * k, 0.13), spot(hip - 0.62, 0.078 * k, -0.15)], wrists: way > 0 ? [mug, rest(-1)] : [rest(1), mug], toes: [V(Math.cos(yaw), 0, Math.sin(yaw)), V(Math.cos(yaw), 0, Math.sin(yaw))], twist: [0, 0, 0] };
+  return { hip: spot(hip, 0.46, 0), chest, head, yaw, ankles: [spot(hip - 0.5, 0.078 * k, 0.13), spot(hip - 0.62, 0.078 * k, -0.15)], wrists: way > 0 ? [mug, rest(-1)] : [rest(1), mug], toes: [V(Math.cos(yaw), 0, Math.sin(yaw)), V(Math.cos(yaw), 0, Math.sin(yaw))], twist: [0, 0, 0], tall: 0 };
 }
 /** The body `u` seconds into the visit; going back `u` runs the other way, but the walker looks ahead. */
 export function body(p: Plan, u: number, back: boolean, sip: number, riding: Body, H: number, ground: Ground): Body {
@@ -141,5 +141,5 @@ export function joints(b: Body, H: number): THREE.Vector3[] {
 /** The body of a rider on level pedals whose joints are known. */
 export function known(j: readonly THREE.Vector3[], yaw: number): Body {
   const mid = (a: number, b: number) => j[a]!.clone().add(j[b]!).multiplyScalar(0.5);
-  return { hip: mid(0, 1), chest: mid(2, 3), head: j[4]!.clone(), yaw, ankles: [j[7]!.clone(), j[8]!.clone()], wrists: [j[11]!.clone(), j[12]!.clone()], toes: [V(Math.cos(yaw), 0, Math.sin(yaw)), V(Math.cos(yaw), 0, Math.sin(yaw))], twist: [0, 0, 0] };
+  return { hip: mid(0, 1), chest: mid(2, 3), head: j[4]!.clone(), yaw, ankles: [j[7]!.clone(), j[8]!.clone()], wrists: [j[11]!.clone(), j[12]!.clone()], toes: [V(Math.cos(yaw), 0, Math.sin(yaw)), V(Math.cos(yaw), 0, Math.sin(yaw))], twist: [0, 0, 0], tall: 0 };
 }

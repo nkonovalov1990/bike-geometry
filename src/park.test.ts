@@ -3,6 +3,7 @@ import { MODELS } from './catalog';
 import { DEFAULTS } from './geometry';
 import { FLOOR, LANES, PARK, RAMPS, SOLID, cruise, enter, fend, lane, lap, length, meet, other, remount, roam, surface, type Jump, type Moves } from './park';
 import { spec, start, type Keys, type State } from './physics';
+import { GROVE, PUMP, TRAIL, WALKS, creekAt, inBowl, track } from './zones';
 
 const DT = 1 / 120, rider = { height: 178 }, kona = spec(DEFAULTS, 1, rider), GAS: Keys = { steer: 0, gas: 1, brake: 0 };
 const put = (more: Partial<State>, L = kona.L) => { const o = { ...start(), ...more }; enter(o, L); return o; };
@@ -20,10 +21,11 @@ function ride(o: State, seconds: number, keys = GAS, moves?: (o: State) => Moves
 }
 it('every ramp throws a fast bike into the air and lets it land and ride on', () => {
   for (const r of RAMPS) if (!r.waves) {
-    const d = r.back ? -1 : 1, o = put({ x: r.x - d * 5, z: r.z, yaw: r.back ? Math.PI : 0, v: 10 }), jumps = ride(o, 3.2), best = Math.max(...jumps.map((j) => j.far)), where = `ramp at ${r.x}, ${r.z}`;
+    const d = r.back ? -1 : 1, o = put({ x: r.x - d * 5, z: r.z, yaw: r.back ? Math.PI : 0, v: r.gap ? 10.8 : 10 }), jumps = ride(o, 3.2), best = Math.max(...jumps.map((j) => j.far)), where = `ramp at ${r.x}, ${r.z}`;
+    expect(falls, where).toBe(0);
+    if (r.over) continue; // a bridge
     expect(best, where).toBeGreaterThan(2.5);
     expect(best, where).toBeLessThan(length(r) + 9);
-    expect(falls, where).toBe(0);
     expect(Math.max(...jumps.map((j) => j.time)), where).toBeGreaterThan(r.down ? 0.5 : 0.4);
     expect(o.v, where).toBeGreaterThan(5);
     expect(Math.abs(o.z - r.z), where).toBeLessThan(1);
@@ -135,7 +137,7 @@ it('a rider who fell anywhere on a lane gets up and rides on', () => {
   for (const on of LANES.keys()) for (let at = 0; at < lap(LANES[on]!); at += 7) {
     const p = other(kona.L, on, at, 9.4), { x, z } = p.o;
     remount(p, x + 1.5, z - 1);
-    expect(Math.hypot(p.o.x - x, p.o.z - z), `${on} ${at}`).toBeLessThan(45);
+    expect(Math.hypot(p.o.x - x, p.o.z - z), `${on} ${at}`).toBeLessThan(50); // far enough back to clear the creek
     const from = p.at;
     for (let t = 0; t < 8; t += DT) cruise(p, [p], undefined, DT);
     expect((((p.at - from) % lap(LANES[on]!)) + lap(LANES[on]!)) % lap(LANES[on]!), `${on} ${at}`).toBeGreaterThan(15);
@@ -159,3 +161,48 @@ it('a bike pushed into the side of a ramp from anywhere is never thrown up faste
     }
   }
 }, 20000);
+
+const COAST: Keys = { steer: 0, gas: 0, brake: 0 };
+it('the pump track carries a bike round without pedals and without steering', () => {
+  const p = PUMP.spots[0]!, o = put({ x: p.x, z: p.z, yaw: p.yaw, v: 4 });
+  let laps = 0, was = 0;
+  for (let t = 0; t < 80; t += DT) {
+    expect(roam(o, kona, COAST, DT)?.crash).toBeUndefined();
+    const on = track(o.x, o.z)!;
+    expect(Math.abs(on.q)).toBeLessThan(1);
+    if (on.s < was - 50) laps++;
+    was = on.s;
+  }
+  expect(laps).toBe(2);
+  expect(o.v).toBeLessThan(8);
+});
+it('the trail can be ridden to its end at 18 km/h, over the walkways and between the pines', () => {
+  const p = TRAIL.spots[2]!, o = put({ x: p.x, z: p.z, yaw: p.yaw, v: 3 });
+  let s = 0, t = 0;
+  for (; t < 90 && s < TRAIL.long - 2; t += DT) {
+    const on = track(o.x, o.z)!, to = TRAIL.spots.find((q) => q.s > on.s + 1 + o.v * 0.75) ?? TRAIL.spots.at(-1)!, a = Math.atan2(to.z - o.z, to.x - o.x) - o.yaw, off = a - 2 * Math.PI * Math.round(a / 2 / Math.PI);
+    s = on.s;
+    expect(roam(o, kona, { steer: Math.abs(off) > 0.08 ? Math.max(-1, Math.min(1, off * 2.5)) : 0, gas: Number(o.v < 5), brake: Number(o.v > 5.8) }, DT)?.crash ?? fend(o, SOLID), `at ${s}`).toBeUndefined();
+  }
+  expect(t).toBeLessThan(75);
+  for (const tree of GROVE) expect(Math.min(...TRAIL.spots.map((q) => Math.hypot(q.x - tree.x, q.z - tree.z)))).toBeGreaterThan(2);
+  expect(WALKS.length).toBeGreaterThan(3);
+});
+it('the wide jump over the creek is within reach of the run-up; who falls short gets out by the ford', () => {
+  const o = put({ x: 466, z: -83, v: 4 });
+  const jumps = ride(o, 9);
+  expect(falls).toBe(0);
+  expect(Math.max(...jumps.map((j) => j.far))).toBeGreaterThan(6.2);
+  const wet = put({ x: creekAt(-76), z: -76, v: 0 });
+  ride(wet, 8);
+  expect(wet.x).toBeGreaterThan(530);
+});
+it('the bowl throws a fast bike out over its rim and lets a slow one roll back', () => {
+  const fast = put({ x: 520, z: 83, v: 9 }), out = ride(fast, 4);
+  expect(falls).toBe(0);
+  expect(out.length).toBeGreaterThan(0);
+  expect(inBowl(fast.x, fast.z)).toBeLessThan(0);
+  const slow = put({ x: 534, z: 83, v: 3 });
+  ride(slow, 4, COAST);
+  expect(inBowl(slow.x, slow.z)).toBeGreaterThan(0);
+});

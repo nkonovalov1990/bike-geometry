@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { ParametricGeometry } from 'three/addons/geometries/ParametricGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BONES, TALL, type Sculpture } from './body';
+import { BONES, FEET, TALL, type Sculpture } from './body';
 import { FOREARM, UPPER_ARM, type Pose } from './physics';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z), Z = V(0, 0, 1), TAU = Math.PI * 2;
@@ -40,6 +40,9 @@ export class Figure {
   private trunk: THREE.Bone;
   private H: number;
   private skeleton: THREE.Skeleton;
+  private upright?: THREE.Skeleton;
+  private stood?: Sculpture['body'];
+  private wear: { name: keyof Sculpture['body']; mesh: THREE.SkinnedMesh; bent: THREE.BufferGeometry }[] = [];
   constructor(form: Sculpture, private pose: Pose, height: number, private pivot: { x: number; y: number }, private axis: THREE.Vector3, private pedalZ: number, private m: Mats) {
     const H = (this.H = height * 10), k = H / TALL, { hip, shoulder } = pose;
     const bones = BONES.map(() => new THREE.Bone()), [trunk, head, thighR, thighL, calfR, calfL, upperR, upperL, foreR, foreL] = bones as [THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone];
@@ -53,13 +56,13 @@ export class Figure {
   if (vMark.x > 5.0) diffuseColor.rgb *= 1.0 - 0.6 * clamp((2.2 - abs(vMark.y)) / px.y + 0.5, 0.0, 1.0) - 0.35 * clamp((1.2 - abs(vMark.z)) / px.z + 0.5, 0.0, 1.0);`);
     };
     // where the bones were when the body was sculpted
-    BONES.forEach(({ a, b }, i) => { if (i === 1) bones[i]!.position.set(...a); else this.place(bones[i]!, V(...a), V(...b)); bones[i]!.updateMatrix(); });
-    this.skeleton = new THREE.Skeleton(bones, bones.map((o) => o.matrix.clone().invert()));
+    this.skeleton = new THREE.Skeleton(bones, this.rest(BONES));
     for (const [mat, g] of Object.entries(form.body)) {
       const o = new THREE.SkinnedMesh(g, this.m[mat as keyof Mats]);
       o.castShadow = o.receiveShadow = true;
       o.frustumCulled = false;
       o.bind(this.skeleton, new THREE.Matrix4());
+      this.wear.push({ name: mat as keyof Sculpture['body'], mesh: o, bent: g });
       this.group.add(o);
     }
     for (const o of bones) o.scale.setScalar(k);
@@ -163,14 +166,14 @@ export class Figure {
   /** Where the joints are, in the order of JOINTS in fall.ts. */
   joints: THREE.Vector3[] = [];
   /** Lays the body over thirteen points of that order; `toes`: where the feet point, if it is not limp. */
-  drape(p: THREE.Vector3[], toes?: readonly THREE.Vector3[]) {
+  drape(p: THREE.Vector3[], toes?: readonly THREE.Vector3[], loose = 0) {
     const [hipR, hipL, topR, topL, head] = p as [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3], k = this.H / TALL;
     const right = topR.clone().sub(topL).normalize(), low = hipR.clone().add(hipL).multiplyScalar(0.5), high = topR.clone().add(topL).multiplyScalar(0.5);
     const turned = (o: THREE.Object3D, up: THREE.Vector3) => { const y = up.clone().normalize(), x = y.clone().cross(right).normalize(); o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y))); return x; };
     this.place(this.trunk, low, high, right);
     this.head.position.copy(head);
     turned(this.head, head.clone().sub(high));
-    this.limbs.forEach(({ leg, arm, foot, hand }, n) => {
+    this.limbs.forEach(({ side, leg, arm, foot, hand }, n) => {
       const [hip, top, knee, ankle, elbow, wrist] = [0, 2, 5, 7, 9, 11].map((i) => p[i + n]!) as [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3], shin = knee.clone().sub(ankle).normalize();
       this.place(leg[0]!, hip, knee, right);
       this.place(leg[1]!, knee, ankle, right);
@@ -179,15 +182,31 @@ export class Figure {
       if (toes) { const x = toes[n]!, z = x.clone().cross(V(0, 1, 0)).normalize(), y = z.clone().cross(x); foot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)); foot.position.copy(ankle).addScaledVector(x, 85 * k).addScaledVector(y, -85 * k); }
       else foot.position.copy(ankle).addScaledVector(turned(foot, shin), 85 * k).addScaledVector(shin, -85 * k); // a limp foot stays square to its shin
       hand.position.copy(wrist);
-      turned(hand, elbow.clone().sub(wrist));
+      const ahead = turned(hand, elbow.clone().sub(wrist));
+      if (loose) { // `loose`: 1 with nothing in the hand, which hangs on from the forearm, palm to the thigh
+        const x = wrist.clone().sub(elbow).normalize(), y = right.clone().multiplyScalar(side).addScaledVector(ahead, 0.5).projectOnPlane(x).normalize();
+        hand.quaternion.slerp(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y))), loose);
+        hand.position.addScaledVector(x, 34 * k * loose).addScaledVector(y, -20 * k * loose);
+      }
     });
     this.was = -1; // back on the bike the trunk is laid anew
   }
   private was = 0;
+  /** The way back to where the bones were in a pose. */
+  private rest(pose: typeof BONES) {
+    return pose.map(({ a, b }, i) => { const o = new THREE.Bone(); if (i === 1) o.position.set(...a); else this.place(o, V(...a), V(...b)); o.updateMatrix(); return o.matrix.invert(); });
+  }
+  /** In the body sculpted standing, or the one bent over the bars. */
+  stand(up?: Sculpture['body']) {
+    if (up === this.stood) return;
+    this.stood = up;
+    if (up) this.upright ??= new THREE.Skeleton(this.skeleton.bones, this.rest(FEET));
+    for (const { name, mesh, bent } of this.wear) { mesh.geometry = up?.[name] ?? bent; mesh.bind(up ? this.upright! : this.skeleton, new THREE.Matrix4()); }
+  }
   private risen(up: number): Pose {
     const { hip, shoulder, hand } = this.pose, at = { x: hip.x - 90 * up, y: hip.y + 95 * up }, torso = Math.hypot(shoulder.x - hip.x, shoulder.y - hip.y), arm = Math.hypot(hand.x - shoulder.x, hand.y - shoulder.y) * (1 - 0.1 * up);
     const dx = hand.x - at.x, dy = hand.y - at.y, reach = Math.min(Math.hypot(dx, dy), torso + arm - 1), a = Math.atan2(dy, dx) + Math.acos(Math.min(1, Math.max(-1, (torso ** 2 + reach ** 2 - arm ** 2) / (2 * torso * reach))));
     return { hip: at, shoulder: { x: at.x + torso * Math.cos(a), y: at.y + torso * Math.sin(a) }, hand };
   }
-  dispose() { this.skeleton.dispose(); }
+  dispose() { this.skeleton.dispose(); this.upright?.dispose(); }
 }

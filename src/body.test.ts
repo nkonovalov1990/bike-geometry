@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 // @ts-expect-error same
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { WEAR, pack, sculpture, unpack, type Sculpture } from './body';
+import { WEAR, pack, sculpture, standing, unpack, type Sculpture } from './body';
 
 const form = sculpture();
 it('the sculpted rider is closed, dressed and tied to the bones', () => {
@@ -39,3 +39,16 @@ it('the file the site loads is this very rider', () => {
     }
   });
 });
+
+it('so is the standing one: closed, dressed and tied to the bones', () => {
+  const up = standing(), file = new URL('./textures/upright.bin', import.meta.url), packed = pack(up);
+  if (!existsSync(file)) writeFileSync(file, gzipSync(new Uint8Array(packed.buffer), { level: 9 }));
+  const saved = new Int16Array(new Uint8Array(gunzipSync(readFileSync(file)) as Uint8Array).buffer), back = unpack(saved).body;
+  expect(saved.length).toBe(packed.length);
+  expect(saved.every((v, i) => Math.abs(v - packed[i]!) <= 1), 'sculpture changed: delete upright.bin and run the tests').toBe(true);
+  for (const k of WEAR) {
+    expect(back[k].index!.count).toBeGreaterThan(300);
+    const w = up[k].attributes.skinWeight!;
+    for (let i = 0; i < w.count; i += 7) expect(w.getX(i) + w.getY(i) + w.getZ(i) + w.getW(i)).toBeCloseTo(1, 4);
+  }
+}, 20000);

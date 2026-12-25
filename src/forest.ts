@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FLOOR, PARK, SOLID, TREES, bare, relief, surface } from './park';
+import { covered } from './zones';
 import { GATES, TRUNK, height, middle, narrow, smooth } from './physics';
 // photographs: Poly Haven, CC0
 import bark from './textures/bark.webp';
@@ -144,7 +145,7 @@ export function plants(): Plant[] {
     if (off > half(px) + 0.7) all.push({ kind: i < 2 && Math.sin(px * 0.31 + side) + Math.sin(z * 0.6) > -0.2 ? 'fern' : 'grass', x: px, z, size: size * (narrow(px) > 0.5 ? 0.7 : 1), turn, tone });
   }
   // the park: a clearing closed in by trees, grass where nobody rides
-  const open = all.filter((p) => away(p.x, p.z) > 0), w = random(97), more = (kind: Kind, x: number, z: number, size: number) => open.push({ kind, x, z, size, turn: w() * TAU, tone: w() });
+  const open = all.filter((p) => away(p.x, p.z) > 0 && !covered(p.x, p.z) /* the creek comes out of the wood */), w = random(97), more = (kind: Kind, x: number, z: number, size: number) => open.push({ kind, x, z, size, turn: w() * TAU, tone: w() });
   for (let z = -PARK.side - 3; z < PARK.side + 3; z += 3.3) {
     for (let row = 0; row < 9; row++) more(w() < 0.3 ? 'pine' : 'spruce', PARK.x1 + 4 + row * 3.4 + w() * 2, z + w() * 2.4, 0.75 + w() * 0.6);
     if (Math.abs(z) > 15) for (let row = 0; row < 2; row++) more(w() < 0.3 ? 'pine' : 'spruce', PARK.x0 - 4 - row * 3.4 - w() * 2, z + w() * 2, 0.75 + w() * 0.6);
@@ -152,7 +153,7 @@ export function plants(): Plant[] {
   for (const t of TREES) more('pine', t.x, t.z, 0.8 + w() * 0.3);
   for (let i = 0; i < 40000; i++) {
     const x = PARK.x0 - 3 + w() * (PARK.x1 - PARK.x0 + 6), z = (w() * 2 - 1) * (PARK.side + 2);
-    if (bare(x, z) < 0.2 + w() * 0.3 && surface(x, z) === FLOOR + relief(x, z) && !SOLID.some((t) => Math.hypot(x - t.x, z - t.z) < t.r + 0.3)) more(Math.abs(z) > PARK.side - 4 && w() < 0.4 ? 'fern' : 'grass', x, z, 0.45 + w() * 0.6);
+    if (bare(x, z) < 0.2 + w() * 0.3 && !covered(x, z, 3) && surface(x, z) === FLOOR + relief(x, z) && !SOLID.some((t) => Math.hypot(x - t.x, z - t.z) < t.r + 0.3)) more(Math.abs(z) > PARK.side - 4 && w() < 0.4 ? 'fern' : 'grass', x, z, 0.45 + w() * 0.6);
   }
   // birches in place of some trees of the edges, never beside the footpath, where the camera passes under the crowns
   for (const p of open) if ((p.kind === 'spruce' || p.kind === 'pine') && Math.abs(p.z) > 9.9 && p.size > 0.6 && away(p.x, p.z) > 0 && (p.tone * 97) % 1 < 0.22) p.kind = 'birch';
@@ -364,7 +365,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   const pebbly = new THREE.Color(1.1, 1.55, 2.4), moss = new THREE.Color(0.4, 0.85, 0.6), brown = new THREE.Color(0.8, 0.85, 0.95), turf = new THREE.Color(0.42, 0.95, 0.5), mix = new THREE.Color(); // they tint the photograph of the forest floor
   for (let j = 0; j < lanes.length; j++) for (let i = 0; i <= nx; i++) {
     const k = j * (nx + 1) + i, x = X0 + i, z = lanes[j]!, a = Math.abs(z), patch = 0.5 + 0.5 * Math.sin(x * 0.21 + z * 0.5) * Math.sin(x * 0.083 - z * 0.27);
-    pos.setXYZ(k, x, ground(x, z) - 0.03, z);
+    pos.setXYZ(k, x, ground(x, z) - (covered(x, z, 3) ? 0.9 : 0.03), z);
     uv.setXY(k, x / 2.6, z / 2.6);
     mix.copy(moss).lerp(brown, patch * 0.8).lerp(pebbly, 0.6 * THREE.MathUtils.smoothstep(-a, -6.2 - patch, -4.4) * (1 - narrow(x))).lerp(turf, 1 - smooth(away(x, z), 0, 6)).multiplyScalar(open(x, z)).toArray(tint, k * 3);
   }

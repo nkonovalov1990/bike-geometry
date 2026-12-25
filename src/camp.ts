@@ -1,41 +1,31 @@
 // What stands in the bike park: earth and wooden ramps in exactly the shape the physics rides on, the gate, tents, flags and lamps. Metres; built once.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CHAIR, COFFEE, FLOOR, LANES, PARK, RAMPS, TABLE, TABLES, TENTS, bare, berm, chair, length, profile, relief, skirt, type Ramp } from './park';
+import { CHAIR, COFFEE, FLOOR, LANES, PARK, RAMPS, TABLE, TABLES, TENTS, berm, chair, length, profile, relief, skirt, worn } from './park';
+import { base, corners, paint, place, sheet } from './corners';
 import { frosty, white } from './forest';
 import { smooth } from './physics';
+import { covered } from './zones';
 
 type World = { dirt: THREE.Material; open: (x: number, z: number) => number };
 type Point = [x: number, y: number, z: number];
-
-/** A surface over a grid of nu × nv cells. */
-function sheet(nu: number, nv: number, at: (u: number, v: number) => Point, flip = false) {
-  const g = new THREE.BufferGeometry(), p = new Float32Array((nu + 1) * (nv + 1) * 3), index: number[] = [];
-  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) p.set(at(i / nu, j / nv), (j * (nu + 1) + i) * 3);
-  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1; index.push(...(flip ? [a, b, c, b, d, c] : [a, c, b, b, c, d])); }
-  g.setAttribute('position', new THREE.BufferAttribute(p, 3)).setIndex(index);
-  g.computeVertexNormals();
-  return g;
-}
-const base = (x: number, z: number) => FLOOR + relief(x, z);
-const place = (r: Ramp, s: number, q: number): Point => { const x = r.x + (r.back ? -s : s), z = r.z + q; return [x, base(x, z) + profile(r, s, q), z]; };
 
 export function camp(scene: THREE.Scene, world: World) {
   const add = (g: THREE.BufferGeometry, mat: THREE.Material, cast = true) => { const m = new THREE.Mesh(g, mat); m.castShadow = cast; m.receiveShadow = true; scene.add(m); return m; };
 
   // ---------- earth ----------
   /** Colour, bareness and texture coordinates the gravel material of the road expects. */
-  const earthy = (g: THREE.BufferGeometry, cover: (x: number, y: number, z: number) => number, tone = 1) => {
+  const earthy = (g: THREE.BufferGeometry, cover: (x: number, y: number, z: number) => number, tone = 1, earth = 0.8 /* the rest is gravel */) => {
     const p = g.attributes.position!, c = new Float32Array(p.count * 4), uv = new Float32Array(p.count * 2), trod = new Float32Array(p.count);
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = tone * world.open(x, z) * (0.92 + 0.1 * Math.sin(x * 0.9 + z * 1.3) * Math.sin(z * 0.7));
       c.set([1.5 * k, 1.38 * k, 1.24 * k, cover(x, y, z)], i * 4);
       uv.set([x / 3, z / 3], i * 2);
-      trod[i] = 0.8 + 0.2 * Math.sin(x * 0.6) * Math.sin(z * 0.8);
+      trod[i] = earth + 0.2 * Math.sin(x * 0.6) * Math.sin(z * 0.8);
     }
     return g.setAttribute('color', new THREE.BufferAttribute(c, 4)).setAttribute('uv', new THREE.BufferAttribute(uv, 2)).setAttribute('trod', new THREE.BufferAttribute(trod, 1));
   };
-  const long = PARK.x1 - PARK.x0 + 4, wide = PARK.side * 2, floor = add(earthy(sheet(Math.round(long * 1.2), Math.round(wide * 1.5), (u, v) => { const x = PARK.x0 - 3 + u * long, z = -PARK.side + v * wide; return [x, base(x, z), z]; }), (x, _, z) => bare(x, z) * smooth(x, PARK.x0 - 3, PARK.x0 + 2)), world.dirt, false);
+  const long = PARK.x1 - PARK.x0 + 4, wide = PARK.side * 2, floor = add(earthy(sheet(Math.round(long * 1.2), Math.round(wide * 1.5), (u, v) => { const x = PARK.x0 - 3 + u * long, z = -PARK.side + v * wide; return [x, base(x, z), z]; }), (x, _, z) => (covered(x, z) ? 0 : worn(x, z)) * smooth(x, PARK.x0 - 3, PARK.x0 + 2)), world.dirt, false);
   floor.renderOrder = -1;
   { // only where the earth is bare: the rest would be drawn for nothing
     const all = floor.geometry.index!.array, tone = floor.geometry.attributes.color!, some: number[] = [];
@@ -43,7 +33,7 @@ export function camp(scene: THREE.Scene, world: World) {
     floor.geometry.setIndex(some);
   }
   const rise = (x: number, y: number, z: number) => smooth(y - base(x, z), 0, 0.12); // the foot of a ramp melts into the ground
-  const heaps = RAMPS.filter((r) => !r.wood).map((r) => { const w = r.width / 2 + skirt(r), s = length(r); return sheet(Math.ceil(s / 0.22), Math.ceil(w / 0.2), (u, v) => place(r, u * s, (v * 2 - 1) * w), r.back); });
+  const heaps = RAMPS.filter((r) => !r.wood && !r.stone).flatMap((r) => { const w = r.width / 2 + skirt(r), all = length(r); return (r.gap ? [[0, r.up], [r.up + r.flat + 1e-4, all]] : [[0, all]]).map(([a, b]) => sheet(Math.ceil((b! - a!) / 0.22), Math.ceil(w / 0.2), (u, v) => place(r, a! + u * (b! - a!), (v * 2 - 1) * w), r.back)); });
   const banks = LANES.flatMap((l) => [l.x1, l.x0].map((x0, back) => sheet(60, 14, (u, v) => {
     const a = (u - 0.5) * Math.PI, d = l.r - 0.4 + v * 5.6, x = x0 + (back ? -1 : 1) * Math.cos(a) * d, z = l.z + Math.sin(a) * d;
     return [x, base(x, z) + berm(l, x, z), z];
@@ -65,21 +55,17 @@ export function camp(scene: THREE.Scene, world: World) {
   grain.wrapS = grain.wrapT = THREE.RepeatWrapping;
   grain.anisotropy = 8;
   grain.colorSpace = THREE.SRGBColorSpace;
-  const paint = (g: THREE.BufferGeometry, tone: (s: number, i: number) => THREE.Color, uv?: (i: number) => [number, number]) => {
-    const n = g.attributes.position!.count, c = new Float32Array(n * 3), t = new Float32Array(n * 2);
-    for (let i = 0; i < n; i++) { tone(0, i).toArray(c, i * 3); if (uv) t.set(uv(i), i * 2); }
-    return g.setAttribute('color', new THREE.BufferAttribute(c, 3)).setAttribute('uv', new THREE.BufferAttribute(t, 2));
-  };
   const pale = new THREE.Color(0.5, 0.47, 0.42), lip = new THREE.Color('#e8500a'), panel = new THREE.Color(0.24, 0.21, 0.18);
   const boards: THREE.BufferGeometry[] = [];
   for (const r of RAMPS) if (r.wood) {
     const s = length(r) * 0.9999, n = Math.ceil(s / 0.16), at = (i: number) => (i % (n + 1)) * (s / n), h = r.width / 2;
     const edge = (x: number) => (Math.abs(x - (r.down ? r.up : s)) < 0.17 || (r.both && Math.abs(x - r.up - r.flat) < 0.13) ? lip : pale);
-    boards.push(paint(sheet(n, 1, (u, v) => place(r, u * s, (v * 2 - 1) * h * 0.999), r.back), (_, i) => edge(at(i)), (i) => [at(i) / 1.2, i > n ? r.width / 1.2 : 0]));
+    boards.push(paint(sheet(n, 1, (u, v) => place(r, u * s, (v * 2 - 1) * h * 0.999), r.back), (i) => edge(at(i)), (i) => [at(i) / 1.2, i > n ? r.width / 1.2 : 0]));
     if (!r.down) boards.push(paint(sheet(1, 1, (u, v) => { const [x, y, z] = place(r, s, (u * 2 - 1) * h * 0.999); return [x, v ? y : base(x, z) - 0.05, z]; }), () => panel, (i) => [i % 2 ? r.width / 1.2 : 0, i > 1 ? r.high / 1.2 : 0])); // the face of a drop
-    for (const side of [-1, 1]) boards.push(paint(sheet(n, 1, (u, v) => { const [x, y, z] = place(r, u * s, side * h * 0.999); return [x, v ? y : base(x, z) - 0.05, z]; }, (side > 0) !== !r.back), () => panel, (i) => [at(i) / 2.4, i > n ? profile(r, at(i)) / 1.2 : 0]));
+    if (!r.over) for (const side of [-1, 1]) boards.push(paint(sheet(n, 1, (u, v) => { const [x, y, z] = place(r, u * s, side * h * 0.999); return [x, v ? y : base(x, z) - 0.05, z]; }, (side > 0) !== !r.back), () => panel, (i) => [at(i) / 2.4, i > n ? profile(r, at(i)) / 1.2 : 0]));
   }
-  add(mergeGeometries(boards), frosty(new THREE.MeshStandardMaterial({ map: grain, vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }), 0.7));
+  const planking = frosty(new THREE.MeshStandardMaterial({ map: grain, vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }), 0.7);
+  add(mergeGeometries(boards), planking);
 
   // ---------- the camp: one mesh, colours in its corners ----------
   const things: THREE.BufferGeometry[] = [];
@@ -136,7 +122,7 @@ export function camp(scene: THREE.Scene, world: World) {
     thing(new THREE.CylinderGeometry(0.5, 0.5, 0.03, 20), '#1b1816', COFFEE.x, 0.015, COFFEE.z);
     for (let i = 0; i < 6; i++) thing(new THREE.CylinderGeometry(0.045, 0.055, 0.72, 8).rotateZ(1.05).translate(0.16, 0.2, 0).rotateY((i * Math.PI) / 3 + 0.2), i % 2 ? '#3b2616' : '#241710', COFFEE.x, 0, COFFEE.z);
   }
-  const hues = ['#d8352f', '#f0ede4', '#2b5fd9', '#e0a020', '#148a8a'], flags: [number, number][] = [[454, -9], [454, 9], [500, -7.5], [500, 7.5], [490, -34], [508, -34], [500, 34], [540, 34], [560, -20], [560, 20], [656, -9], [656, 9], [656, -31], [656, 31], [454, -64], [454, 64], [567, -62], [567, 62], [492, -83], [556, -83], [492, 83], [556, 83], [690, -9], [690, 9], [724, -9], [764, -9], [764, 9]];
+  const hues = ['#d8352f', '#f0ede4', '#2b5fd9', '#e0a020', '#148a8a'], flags: [number, number][] = [[454, -9], [454, 9], [500, -7.5], [500, 7.5], [490, -34], [508, -34], [500, 34], [540, 34], [560, -20], [560, 20], [656, -9], [656, 9], [656, -31], [656, 31], [454, -64], [454, 64], [567, -62], [567, 62], [489, -88], [558, -88], [489, 76.5], [561, 76.5], [690, -9], [690, 9], [724, -9], [764, -9], [764, 9]];
   flags.forEach(([x, z], i) => {
     thing(new THREE.CylinderGeometry(0.025, 0.04, 4.2, 8), '#d6d8db', x, 2.1, z);
     const cloth = sheet(8, 6, (u, v) => [u * 0.75 * (1 - 0.25 * v * v), 1.4 + v * 2.7, 0.08 * Math.sin(u * 5 + v * 2) * u]);
@@ -148,6 +134,7 @@ export function camp(scene: THREE.Scene, world: World) {
   thing(new THREE.BoxGeometry(0.3, 0.3, 10), '#3a2c1f', gate, 4.45, 0);
   thing(new THREE.BoxGeometry(0.1, 1.05, 6.6), '#d8450f', gate, 3.7, 0);
   coffee();
+  const { flow } = corners({ add, earthy, thing, dirt: world.dirt, planks: planking });
   add(mergeGeometries(things), frosty(new THREE.MeshStandardMaterial({ map: white, vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }), 0.95));
 
   const sign = document.createElement('canvas'), ink = sign.getContext('2d')!;
@@ -188,6 +175,7 @@ export function camp(scene: THREE.Scene, world: World) {
     mug,
     /** `t` seconds: any clock. */
     burn(t: number) {
+      flow(t);
       flames.forEach((s, i) => {
         const age = (t * (0.9 + (i % 5) * 0.13) + i * 0.377) % 1, a = i * 2.4, out = 0.2 * (1 - age) * ((i % 4) / 3);
         s.position.set(COFFEE.x + Math.cos(a) * out + 0.05 * Math.sin(t * 5 + i) * age, y0 + 0.14 + age * (0.65 + (i % 3) * 0.16), COFFEE.z + Math.sin(a) * out);

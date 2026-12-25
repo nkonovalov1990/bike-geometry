@@ -1,19 +1,22 @@
 // The bike park at the end of the course: ramps, flight and landing, and the lanes other riders follow. Metres, seconds, radians, as in physics.ts.
 import { MAX_LEAN, height, smooth, start, step, type Keys, type Spec, type State } from './physics';
+import { ARCHES, CREEK, GROVE, PUMP, ROCKS, built, paved, pits, track } from './zones';
 
 const G = 9.81, POP = 0.8; // m/s a rider adds with the legs at the lip
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 export const PARK = { x0: 448, x1: 820, side: 104 }, FLOOR = height(PARK.x0), HILL = 13;
 /** The land itself, metres above FLOOR: flat in the camp, a row of humps on each side with a field behind it, a hill at the end that is a hard climb and a fast way down, and a bowl behind the hill. */
-export function relief(x: number, z: number): number {
+export function hill(x: number, z: number): number {
   const a = Math.abs(z), top = smooth(x, 578, 652);
   return HILL * top * (1 - 0.78 * smooth(x, 684, 748)) * (1 - 0.3 * smooth(a, 30, 62) - 0.25 * smooth(a, 74, 104)) + 4 * smooth(x, 790, 822) + 2.2 * smooth(a, 44, 54) * (1 - smooth(a, 56, 66)) * smooth(x, 448, 462) * (1 - top) * (0.5 + 0.5 * Math.sin(x * 0.12));
 }
-const climb = (x: number, z: number, yaw: number) => Math.atan(relief(x + 0.5 * Math.cos(yaw), z + 0.5 * Math.sin(yaw)) - relief(x - 0.5 * Math.cos(yaw), z - 0.5 * Math.sin(yaw)));
+/** The same with what is dug into it: the creek of the quarry and the bowl of the skate park. */
+export const relief = (x: number, z: number) => hill(x, z) + pits(x, z);
+const climb = (x: number, z: number, yaw: number) => Math.atan(hill(x + 0.5 * Math.cos(yaw), z + 0.5 * Math.sin(yaw)) - hill(x - 0.5 * Math.cos(yaw), z - 0.5 * Math.sin(yaw)));
 
 // ---------- what stands there ----------
-/** Starts at x, z and runs along the course, or against it when `back`. A rising curve, a table and a landing; `both`: the landing is a second take-off; `waves`: a row of rollers instead. Without `down` it ends in a drop. */
-export type Ramp = { x: number; z: number; back?: boolean; width: number; high: number; up: number; flat: number; down: number; wood?: boolean; both?: boolean; waves?: number };
+/** Starts at x, z and runs along the course, or against it when `back`. A rising curve, a table and a landing; `both`: the landing is a second take-off; `waves`: a row of rollers instead. Without `down` it ends in a drop; with `gap` there is nothing between take-off and landing; `over`: a bridge, level whatever is dug below it. */
+export type Ramp = { x: number; z: number; back?: boolean; width: number; high: number; up: number; flat: number; down: number; wood?: boolean; stone?: boolean; gap?: boolean; over?: boolean; both?: boolean; waves?: number };
 const WAVE = 4.5;
 const ramp = (x: number, z: number, high: number, up: number, flat: number, down: number, more: Partial<Ramp> = {}): Ramp => ({ x, z, width: 4, high, up, flat, down, ...more });
 export const RAMPS: readonly Ramp[] = [
@@ -32,19 +35,21 @@ export const RAMPS: readonly Ramp[] = [
   { ...ramp(648, 38, 0.45, 0, 0, 0, { back: true }), waves: 5 }, ramp(615, 38, 2.2, 5.4, 8, 9, { back: true, width: 5 }),
   // further out on the hill: two tables on the left, the longest flight of the park on the right
   ramp(642, -80, 1.2, 4, 4.5, 6, { back: true }), ramp(617, -80, 1.8, 4.8, 6.5, 8.5, { back: true }), ramp(628, 80, 3, 6.6, 10, 12, { back: true, width: 6 }),
-  // field on the left: dirt there and back
-  ramp(491, -96, 1.4, 4.2, 4, 5.6), ramp(514, -96, 1.8, 4.6, 5, 6.4), ramp(540, -96, 2.1, 5, 5.6, 7),
-  ramp(556, -70, 1.6, 4.4, 4.4, 6, { back: true }), ramp(530, -70, 2, 4.8, 5.4, 6.8, { back: true }), ramp(503, -70, 1.2, 4, 3.4, 5, { back: true }),
-  // field on the right: long rollers there, wood back
-  { ...ramp(494, 70, 0.4, 0, 0, 0), waves: 9 },
-  ramp(556, 96, 1.4, 3.8, 4, 5, { back: true, wood: true }), ramp(532, 96, 2, 4.8, 5.6, 6.6, { back: true, wood: true, width: 5 }), ramp(505, 96, 1.2, 3.8, 3, 0, { back: true, wood: true }),
+  // the quarry on the left: over the creek there and back, the wide jump in the middle, a bridge beside it
+  ramp(491, -96, 1.4, 4.2, 4, 5.6), ramp(514.6, -96, 1.8, 4.6, 5.4, 6.8, { gap: true }), ramp(542, -96, 1.9, 4.8, 5, 6.6),
+  ramp(556, -70, 1.6, 4.4, 4.4, 6, { back: true }), ramp(529.4, -70, 1.8, 4.6, 5.4, 6.8, { back: true, gap: true }), ramp(503, -70, 1.2, 4, 3.4, 5, { back: true }),
+  ramp(512.6, -83, 2.7, 6.2, 6.2, 9.5, { width: 5, gap: true }), ramp(516, -89.8, 0.35, 1.8, 8.6, 1.8, { width: 1.8, wood: true, over: true, both: true }),
+  // the skate park on the right: long rollers there, boxes back, a quarter pipe at each end of the bowl
+  { ...ramp(494, 70, 0.4, 0, 0, 0, { stone: true }), waves: 9 },
+  ramp(556, 96, 1.4, 3.8, 4, 5, { back: true, stone: true }), ramp(532, 96, 2, 4.8, 5.6, 6.6, { back: true, stone: true, width: 5 }), ramp(505, 96, 1.2, 3.8, 3, 0, { back: true, stone: true }),
+  ramp(549, 83, 1.7, 3, 2.4, 3.2, { stone: true, both: true, width: 8 }), ramp(501, 83, 1.7, 3, 2.4, 3.2, { back: true, stone: true, both: true, width: 8 }),
   // behind the hill, down into the bowl
   ramp(701, 0, 2.4, 6, 8, 10, { width: 5 }), ramp(718, -24, 1.5, 4.4, 5, 7), ramp(744, -24, 1.8, 4.6, 5, 6.6), ramp(768, 24, 1.1, 3.6, 3, 4.4, { back: true, wood: true }),
   ramp(697, -50, 1.5, 4, 3, 0, { wood: true }), ramp(716, -50, 1.3, 4, 3, 0, { wood: true }), ramp(704, 50, 2.6, 6, 9, 10, { width: 5 }),
 ];
 export const length = (r: Ramp) => (r.waves ? r.waves * WAVE : r.up + r.flat + r.down);
 /** Width of the earth that slopes down beside a ramp; wooden ones have walls. */
-export const skirt = (r: Ramp) => (r.wood ? 0 : 0.4 + r.high * 1.1);
+export const skirt = (r: Ramp) => (r.wood || r.stone ? 0 : 0.4 + r.high * 1.1);
 /** Height of a ramp `s` metres from its start and `q` metres from its middle. */
 export function profile(r: Ramp, s: number, q = 0): number {
   const across = Math.abs(q) - r.width / 2, all = length(r), wide = skirt(r);
@@ -53,7 +58,8 @@ export function profile(r: Ramp, s: number, q = 0): number {
   if (r.waves) return r.high * 0.5 * (1 - Math.cos((2 * Math.PI * s) / WAVE)) * side;
   if (!r.down) return r.high * smooth(s, 0, r.up);
   const t = (s - r.up - r.flat) / r.down;
-  return r.high * side * (s < r.up ? (s / r.up) ** 2 : t <= 0 ? 1 : r.both ? (1 - t) ** 2 : 0.5 + 0.5 * Math.cos(Math.PI * t));
+  if (r.gap && s > r.up && t < 0) return 0;
+  return r.high * side * (s <= r.up ? (s / r.up) ** 2 : t <= 0 ? 1 : r.both ? (1 - t) ** 2 : 0.5 + 0.5 * Math.cos(Math.PI * t));
 }
 
 /** Two straights joined by half circles of radius r around x0 and x1, the middle of the loop at z; `rolling`: rollers on the way there. */
@@ -77,30 +83,32 @@ export function berm(l: Lane, x: number, z: number): number {
   const d = outside(l, x, z);
   return 1.2 * smooth(d, -0.2, 2.6) * (1 - smooth(d, 3, 5)) * smooth(past, 0.5, l.r * 0.5) * smooth(Math.abs(z - l.z), 4, 8);
 }
-/** How bare the earth is, 0 to 1: the lanes, the middle, the lines down the hill on both sides, the way across its top and the ways between the humps to the fields. */
-export function bare(x: number, z: number) {
+/** How worn the land is, 0 to 1: the lanes, the middle, the lines down the hill on both sides, the way across its top and the ways between the humps to the fields. */
+export function worn(x: number, z: number) {
   const a = Math.abs(z), off = [...LANES.map((l) => Math.abs(outside(l, x, z))), Math.max(a - 0.8, x - 790), Math.max(Math.abs(a - 38), 574 - x, x - 662), Math.max(Math.abs(a - 80), 580 - x, x - 662), Math.max(Math.abs(a - 50), 662 - x, x - 760), Math.max(Math.abs(x - 662) - 1, a - 80), Math.max(Math.abs(x - 458), 25 - a, a - 83), Math.max(Math.abs(a - 83), 458 - x, x - 471), Math.max(Math.abs(x - 563), 27 - a, a - 70)];
   return 1 - smooth(Math.min(...off), 1.5, 3.6);
 }
+/** The same with everything paved: nothing grows there. */
+export const bare = (x: number, z: number) => Math.max(paved(x, z), worn(x, z));
 
 const local = (r: Ramp, x: number, z: number): [number, number] => [r.back ? r.x - x : x - r.x, z - r.z];
 /** Ground level in the park, metres of the world. */
 export function surface(x: number, z: number): number {
   let h = 0;
-  for (const r of RAMPS) h = Math.max(h, profile(r, ...local(r, x, z)));
+  for (const r of RAMPS) { const up = profile(r, ...local(r, x, z)); h = Math.max(h, r.over && up ? up - pits(x, z) : up); }
   for (const l of LANES) h = Math.max(h, berm(l, x, z));
-  return FLOOR + relief(x, z) + h;
+  return FLOOR + relief(x, z) + Math.max(h, built(x, z));
 }
 /** Tents and posts: round, r metres. */
-export const TENTS: readonly { x: number; z: number; hue: string }[] = [{ x: 474, z: -38, hue: '#d8352f' }, { x: 482, z: -38.5, hue: '#f0ede4' }, { x: 524, z: 38, hue: '#148a8a' }, { x: 516, z: 38.5, hue: '#e0a020' }, { x: 556, z: -37, hue: '#2b5fd9' }, { x: 520, z: -83, hue: '#e0a020' }, { x: 528, z: -83.5, hue: '#d8352f' }, { x: 524, z: 83, hue: '#2b5fd9' }, { x: 744, z: 3, hue: '#148a8a' }];
+export const TENTS: readonly { x: number; z: number; hue: string }[] = [{ x: 474, z: -38, hue: '#d8352f' }, { x: 482, z: -38.5, hue: '#f0ede4' }, { x: 524, z: 38, hue: '#148a8a' }, { x: 516, z: 38.5, hue: '#e0a020' }, { x: 556, z: -37, hue: '#2b5fd9' }, { x: 549, z: -77, hue: '#e0a020' }, { x: 744, z: 3, hue: '#148a8a' }];
 /** Chairs around a fire, inside the inner lane where nobody rides. */
 export const COFFEE = { x: 530, z: 6.2, r: 2.5 };
 /** Five chairs stand at these angles, this far from the fire; tables in the gaps after chairs 1, 2 and 4, the other two gaps are the ways in. */
 export const chair = (i: number) => 0.35 + (i * 2 * Math.PI) / 5, CHAIR = 1.75, TABLES = [1, 2, 4] as const, TABLE = { far: 1.72, high: 0.4 };
 /** Trees left standing between the lines of the hill and around the bowl behind it. */
 const row = (z: number, k: number, n: number, x0: number, gap: number) => Array.from({ length: n }, (_, i) => ({ x: x0 + i * gap + 2.5 * Math.sin(i * 5 + k), z: z + 2.2 * Math.sin(i * 7 + k * 2) }));
-export const TREES: readonly { x: number; z: number }[] = [...[-52, -27, 27, 52].flatMap((z, k) => row(z, k, 9, 588, 9)), ...[-66, 66, -94, 94].flatMap((z, k) => row(z, k, 6, 598, 13)), ...[-37, 37, -64, 64, -82, 82].flatMap((z, k) => row(z, k, 8, 694, 14))];
-export const SOLID: readonly { x: number; z: number; r: number }[] = [...TREES.map((t) => ({ ...t, r: 0.55 })), ...TENTS.map(({ x, z }) => ({ x, z, r: 2.6 })), COFFEE, { x: PARK.x0 + 3, z: 4.6, r: 0.5 }, { x: PARK.x0 + 3, z: -4.6, r: 0.5 }];
+export const TREES: readonly { x: number; z: number }[] = [...[-52, -27, 27, 52].flatMap((z, k) => row(z, k, 9, 588, 9)), ...[-66, 66, -94, 94].flatMap((z, k) => row(z, k, 6, 598, 13)), ...[-37, 37].flatMap((z, k) => row(z, k, 8, 694, 14)), ...[64, 82].flatMap((z, k) => row(z, k + 3, 3, 692, 14)), ...GROVE];
+export const SOLID: readonly { x: number; z: number; r: number }[] = [...TREES.map((t) => ({ ...t, r: 0.55 })), ...TENTS.map(({ x, z }) => ({ x, z, r: 2.6 })), ...ROCKS, ...ARCHES.flatMap(({ x, z, half }) => [-1, 1].map((s) => ({ x, z: z + s * half, r: 0.4 }))), COFFEE, { x: PARK.x0 + 3, z: 4.6, r: 0.5 }, { x: PARK.x0 + 3, z: -4.6, r: 0.5 }];
 
 // ---------- one bike ----------
 export type Jump = { time: number; far: number; high: number; trick: string; points: number };
@@ -266,7 +274,17 @@ export function line(o: State, asked: number): number {
     const soon = yaw + ((G * Math.tan(o.lean + o.leanRate * 0.35)) / o.v) * 0.6;
     return clamp(Math.atan((o.v * 2.5 * ((to > -5 ? 0 : clamp((-right * 0.9) / o.v, -0.28, 0.28)) - soon)) / G) / MAX_LEAN, -1, 1);
   }
-  return 0;
+  const on = track(o.x, o.z);
+  if (!on || Math.abs(on.q) > 1.6) return 0;
+  const way = Math.cos(o.yaw - on.yaw) < 0 ? -1 : 1, bend = on.way.ahead(on.s, o.v * 0.3 * way) * way, turn = o.yaw - on.yaw - (way < 0 ? Math.PI : 0), yaw = turn - TURN * Math.round(turn / TURN);
+  if (Math.abs(yaw) > 0.7 || (on.way !== PUMP && bend)) return 0; // round the pump track the banks carry you, the bends of the trail are yours
+  const soon = yaw + ((G * Math.tan(o.lean + o.leanRate * 0.35)) / o.v - o.v * bend) * 0.6;
+  return clamp(Math.atan((o.v * (o.v * bend + 2.5 * (clamp((-on.q * way * 0.9) / o.v, -0.28, 0.28) - soon))) / G) / MAX_LEAN, -1, 1);
+}
+/** Legs that push the bike down the back of every roller, and arms that pull it round the banks: speed without pedalling, up to a point. */
+function pumping(o: State, dt: number) {
+  const on = o.v > 1 ? track(o.x, o.z) : undefined;
+  if (on?.way === PUMP && Math.abs(on.q) < 2.6) o.v += (on.bend ? 0.7 : o.pitch < -0.04 ? 3 : 0) * clamp((6.6 - o.v) / 1.5) * dt;
 }
 /** One step of the player's bike. */
 export function roam(o: State, s: Spec, keys: Keys, dt: number, moves = REST): Outcome | undefined {
@@ -277,15 +295,24 @@ export function roam(o: State, s: Spec, keys: Keys, dt: number, moves = REST): O
     done = fly(o, s.L, moves, dt);
     if (o.air || Math.max(surface(o.x, o.z) - rear, surface(o.x + s.L * c, o.z + s.L * n) - front) < 0.3) return done;
   } else {
-    step(o, s, { ...keys, steer: line(o, keys.steer) }, dt, o.pitch);
+    const steer = line(o, keys.steer), on = track(o.x, o.z);
+    step(o, s, { ...keys, steer }, dt, o.pitch);
+    if (!keys.brake) pumping(o, dt);
+    if (on?.way === PUMP && Math.abs(keys.steer) < 0.05 && Math.abs(on.q) < 2.4 && o.v > 0) { // banks and rollers lead the wheels of who does not steer
+      const way = Math.cos(o.yaw - on.yaw) < 0 ? -1 : 1, off = on.yaw + (way < 0 ? Math.PI : 0) - clamp(on.q * way * 0.35, -0.4, 0.4) - o.yaw, turn = off - TURN * Math.round(off / TURN);
+      if (Math.abs(turn) < 0.9) o.yaw += (turn * 7 + o.v * on.bend * way) * dt;
+    }
+    if (pits(o.x, o.z) < -CREEK.water && o.z < 0) o.v *= Math.exp(-1.3 * dt); // water up to the hubs
     o.yaw += keys.steer * 0.7 * clamp(o.v / 3) * dt; // hips turn the bike at once, while it is still falling into the lean: a whole park asks for tighter lines than a road
   }
   if (Math.max(surface(o.x, o.z) - rear, surface(o.x + s.L * Math.cos(o.yaw), o.z + s.L * Math.sin(o.yaw)) - front) > 0.3) { // the wall of a wooden ramp
-    const wall = RAMPS.find((r) => r.wood && Math.abs(z - r.z) < r.width / 2 + s.L + 0.2 && local(r, x, z)[0] > -s.L - 0.2 && local(r, x, z)[0] < length(r) + s.L + 0.2), was = { x: o.v * Math.cos(o.yaw), y: Math.max(0, o.vy), z: o.v * Math.sin(o.yaw), wall: true };
+    const wall = RAMPS.find((r) => (r.wood || r.stone || r.gap) && Math.abs(z - r.z) < r.width / 2 + skirt(r) + s.L + 0.2 && local(r, x, z)[0] > -s.L - 0.2 && local(r, x, z)[0] < length(r) + s.L + 0.2), was = { x: o.v * Math.cos(o.yaw), y: Math.max(0, o.vy), z: o.v * Math.sin(o.yaw), wall: true };
     o.x = x;
     o.z = z;
-    const end = wall && !wall.down && Math.abs(z - wall.z) < wall.width / 2 && local(wall, x, z)[0] > length(wall) - 0.1; // the face of a drop, ridden into from below
-    if ((end ? deflect(o, wall.back ? -1 : 1, 0) : deflect(o, 0, Math.sign(z - (wall?.z ?? 0)) || 1)) > HARD) return { crash: was };
+    const s0 = wall ? local(wall, x, z)[0] : 0, on = wall ? undefined : track(x, z), side = on ? Math.sign(on.q) || 1 : 0;
+    const end = wall && Math.abs(z - wall.z) < wall.width / 2 && (wall.gap ? s0 > wall.up - s.L - 0.2 && s0 < wall.up + wall.flat + s.L + 0.2 : !wall.down && s0 > length(wall) - 0.1); // the face of a drop or of a gap, ridden into from below
+    const blow = end ? deflect(o, -Math.sign(Math.cos(o.yaw)), 0) : on ? deflect(o, -Math.sin(on.yaw) * side, Math.cos(on.yaw) * side) : deflect(o, 0, Math.sign(z - (wall?.z ?? 0)) || 1);
+    if (blow > HARD) return { crash: was };
     o.air = o.flip = o.flipRate = o.spin = o.spinRate = 0;
     o.vy = 0;
     enter(o, s.L);
@@ -308,13 +335,15 @@ export function other(L: number, laneOf: number, at: number, pace: number): Othe
   enter(o, L);
   return { o, L, lane: laneOf, at, pace, jumps: Math.round(at) };
 }
+/** Is there a gap to clear on the lane within `far` metres? */
+const GAPS = RAMPS.filter((r) => r.gap), leap = (l: Lane, at: number, far: number) => { if (GAPS.some((r) => Math.abs(Math.abs(r.z - l.z) - l.r) < 1)) for (let d = 0; d < far; d += 2) { const q = lane(l, at + d); if (GAPS.some((r) => { const [s, a] = local(r, q.x, q.z); return Math.abs(a) < 1 && s > 0 && s < r.up; })) return true; } return false; };
 /** Back on the bike after a fall that ended at x, z: on the nearest piece of the lane with a run-up to the next ramp, from where they lay. */
 export function remount(p: Other, x: number, z: number) {
   const l = LANES[p.lane]!, far = (at: number) => { const q = lane(l, at); return Math.hypot(q.x - x, q.z - z); };
   let best = p.at;
   for (let d = -12; d <= 12; d += 0.5) if (far(p.at + d) < far(best)) best = p.at + d;
-  const built = (at: number) => { const q = lane(l, at); return surface(q.x, q.z) - FLOOR - relief(q.x, q.z) > 0.05; };
-  for (let d = 0; d < 60 && [0, 2, 4, 6, 8].some((ahead) => built(best + ahead)); d += 0.5) best -= 0.5;
+  const rough = (at: number) => { const q = lane(l, at); return surface(q.x, q.z) - FLOOR - relief(q.x, q.z) > 0.05; };
+  for (let d = 0; d < 80 && ([0, 2, 4, 6, 8].some((ahead) => rough(best + ahead)) || leap(l, best, 18)); d += 0.5) best -= 0.5;
   const whole = lap(l), q = lane(l, (p.at = ((best % whole) + whole) % whole)), far1 = Math.max(1, Math.hypot(x - q.x, z - q.z) / 3);
   p.off = { x: (x - q.x) / far1, z: (z - q.z) / far1 };
   Object.assign(p.o, { x: q.x + p.off.x, z: q.z + p.off.z, yaw: q.yaw, v: 1 });
@@ -337,9 +366,11 @@ export function cruise(p: Other, all: readonly Other[], me: State | undefined, d
   if (me) { const dx = me.x - o.x, dz = me.z - o.z, ahead = dx * Math.cos(o.yaw) + dz * Math.sin(o.yaw), aside = Math.abs(dz * Math.cos(o.yaw) - dx * Math.sin(o.yaw)); if (ahead > 0 && ahead < 8 && aside < 1.2) want = Math.min(want, Math.max(0.8, me.v * 0.8)); }
   const ground = lane(l, p.at);
   if (l.rolling && ground.yaw === 0) want = Math.min(want, 7.5); // rollers
+  const gap = leap(l, p.at, 14);
+  if (gap) want = Math.max(want, 9.7); // no way back now: they put everything into it
   const slope = climb(o.x, o.z, o.yaw);
   if (slope > 0.05) want = Math.min(want, 5.5);
-  const push = clamp((want - o.v) * 1.5, -5, o.v < 6 ? 4.5 : 2.4) + G * Math.max(0, Math.sin(slope)); // they pedal against the hill, not against a ramp
+  const push = clamp((want - o.v) * 1.5, -5, o.v < 6 || gap ? 4.5 : 2.4) + G * Math.max(0, Math.sin(slope)); // they pedal against the hill, not against a ramp
   o.v = Math.max(steep(o) ? 3 : 0.6, o.v + (push - G * Math.sin(o.pitch)) * dt);
   p.at = (p.at + o.v * Math.cos(o.pitch) * dt) % whole;
   const next = lane(l, p.at);
