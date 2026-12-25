@@ -3,11 +3,11 @@ import { MAX_LEAN, height, smooth, start, step, type Keys, type Spec, type State
 
 const G = 9.81, POP = 0.8; // m/s a rider adds with the legs at the lip
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
-export const PARK = { x0: 448, x1: 706, side: 62 }, FLOOR = height(PARK.x0), HILL = 13;
-/** The land itself, metres above FLOOR: flat in the camp, humps along its sides, a hill behind it that is a hard climb and a fast way down. */
+export const PARK = { x0: 448, x1: 820, side: 104 }, FLOOR = height(PARK.x0), HILL = 13;
+/** The land itself, metres above FLOOR: flat in the camp, a row of humps on each side with a field behind it, a hill at the end that is a hard climb and a fast way down, and a bowl behind the hill. */
 export function relief(x: number, z: number): number {
   const a = Math.abs(z), top = smooth(x, 578, 652);
-  return HILL * top * (1 - 0.35 * smooth(x, 678, 706)) * (1 - 0.3 * smooth(a, 30, 62)) + 2.2 * smooth(a, 44, 54) * smooth(x, 448, 462) * (1 - top) * (0.5 + 0.5 * Math.sin(x * 0.12));
+  return HILL * top * (1 - 0.78 * smooth(x, 684, 748)) * (1 - 0.3 * smooth(a, 30, 62) - 0.25 * smooth(a, 74, 104)) + 4 * smooth(x, 790, 822) + 2.2 * smooth(a, 44, 54) * (1 - smooth(a, 56, 66)) * smooth(x, 448, 462) * (1 - top) * (0.5 + 0.5 * Math.sin(x * 0.12));
 }
 const climb = (x: number, z: number, yaw: number) => Math.atan(relief(x + 0.5 * Math.cos(yaw), z + 0.5 * Math.sin(yaw)) - relief(x - 0.5 * Math.cos(yaw), z - 0.5 * Math.sin(yaw)));
 
@@ -30,6 +30,17 @@ export const RAMPS: readonly Ramp[] = [
   ramp(641, 16, 1.1, 4, 4.5, 6, { back: true }), ramp(617, 16, 1.6, 4.6, 6, 8.5, { back: true }),
   ramp(645, -38, 1.1, 4, 3, 0, { back: true, wood: true }), ramp(626, -38, 1.7, 4.5, 3, 0, { back: true, wood: true }), ramp(604, -38, 1.5, 4, 6, 7, { back: true, wood: true }),
   { ...ramp(648, 38, 0.45, 0, 0, 0, { back: true }), waves: 5 }, ramp(615, 38, 2.2, 5.4, 8, 9, { back: true, width: 5 }),
+  // further out on the hill: two tables on the left, the longest flight of the park on the right
+  ramp(642, -80, 1.2, 4, 4.5, 6, { back: true }), ramp(617, -80, 1.8, 4.8, 6.5, 8.5, { back: true }), ramp(628, 80, 3, 6.6, 10, 12, { back: true, width: 6 }),
+  // field on the left: dirt there and back
+  ramp(491, -96, 1.4, 4.2, 4, 5.6), ramp(514, -96, 1.8, 4.6, 5, 6.4), ramp(540, -96, 2.1, 5, 5.6, 7),
+  ramp(556, -70, 1.6, 4.4, 4.4, 6, { back: true }), ramp(530, -70, 2, 4.8, 5.4, 6.8, { back: true }), ramp(503, -70, 1.2, 4, 3.4, 5, { back: true }),
+  // field on the right: long rollers there, wood back
+  { ...ramp(494, 70, 0.4, 0, 0, 0), waves: 9 },
+  ramp(556, 96, 1.4, 3.8, 4, 5, { back: true, wood: true }), ramp(532, 96, 2, 4.8, 5.6, 6.6, { back: true, wood: true, width: 5 }), ramp(505, 96, 1.2, 3.8, 3, 0, { back: true, wood: true }),
+  // behind the hill, down into the bowl
+  ramp(701, 0, 2.4, 6, 8, 10, { width: 5 }), ramp(718, -24, 1.5, 4.4, 5, 7), ramp(744, -24, 1.8, 4.6, 5, 6.6), ramp(768, 24, 1.1, 3.6, 3, 4.4, { back: true, wood: true }),
+  ramp(697, -50, 1.5, 4, 3, 0, { wood: true }), ramp(716, -50, 1.3, 4, 3, 0, { wood: true }), ramp(704, 50, 2.6, 6, 9, 10, { width: 5 }),
 ];
 export const length = (r: Ramp) => (r.waves ? r.waves * WAVE : r.up + r.flat + r.down);
 /** Width of the earth that slopes down beside a ramp; wooden ones have walls. */
@@ -45,30 +56,30 @@ export function profile(r: Ramp, s: number, q = 0): number {
   return r.high * side * (s < r.up ? (s / r.up) ** 2 : t <= 0 ? 1 : r.both ? (1 - t) ** 2 : 0.5 + 0.5 * Math.cos(Math.PI * t));
 }
 
-/** Two straights joined by half circles of radius r around x0 and x1. */
-export type Lane = { r: number; x0: number; x1: number };
-export const LANES: readonly Lane[] = [{ r: 13, x0: 466, x1: 541 }, { r: 27, x0: 478, x1: 541 }, { r: 16, x0: 594, x1: 652 }];
+/** Two straights joined by half circles of radius r around x0 and x1, the middle of the loop at z; `rolling`: rollers on the way there. */
+export type Lane = { r: number; x0: number; x1: number; z: number; rolling?: boolean };
+export const LANES: readonly Lane[] = [{ r: 13, x0: 466, x1: 541, z: 0 }, { r: 27, x0: 478, x1: 541, z: 0, rolling: true }, { r: 16, x0: 594, x1: 652, z: 0 }, { r: 24, x0: 716, x1: 772, z: 0 }, { r: 13, x0: 484, x1: 566, z: -83 }, { r: 13, x0: 484, x1: 566, z: 83, rolling: true }];
 export const lap = (l: Lane) => 2 * (l.x1 - l.x0) + 2 * Math.PI * l.r;
-export function lane({ r, x0, x1 }: Lane, at: number) {
+export function lane({ r, x0, x1, z }: Lane, at: number) {
   const straight = x1 - x0, bow = Math.PI * r, s = ((at % (2 * (straight + bow))) + 2 * (straight + bow)) % (2 * (straight + bow));
-  if (s < straight) return { x: x0 + s, z: -r, yaw: 0, bend: 0 };
-  if (s < straight + bow) { const a = (s - straight) / r; return { x: x1 + r * Math.sin(a), z: -r * Math.cos(a), yaw: a, bend: 1 / r }; }
-  if (s < 2 * straight + bow) return { x: x1 - (s - straight - bow), z: r, yaw: Math.PI, bend: 0 };
+  if (s < straight) return { x: x0 + s, z: z - r, yaw: 0, bend: 0 };
+  if (s < straight + bow) { const a = (s - straight) / r; return { x: x1 + r * Math.sin(a), z: z - r * Math.cos(a), yaw: a, bend: 1 / r }; }
+  if (s < 2 * straight + bow) return { x: x1 - (s - straight - bow), z: z + r, yaw: Math.PI, bend: 0 };
   const a = (s - 2 * straight - bow) / r;
-  return { x: x0 - r * Math.sin(a), z: r * Math.cos(a), yaw: Math.PI + a, bend: 1 / r };
+  return { x: x0 - r * Math.sin(a), z: z + r * Math.cos(a), yaw: Math.PI + a, bend: 1 / r };
 }
 /** Distance outside the lane's middle; negative inside the loop. */
-const outside = (l: Lane, x: number, z: number) => Math.hypot(x - clamp(x, l.x0, l.x1), z) - l.r;
+const outside = (l: Lane, x: number, z: number) => Math.hypot(x - clamp(x, l.x0, l.x1), z - l.z) - l.r;
 /** A bank of earth outside each half circle, open where the way through the middle crosses it. */
 export function berm(l: Lane, x: number, z: number): number {
   const past = Math.max(x - l.x1, l.x0 - x);
   if (past <= 0) return 0;
   const d = outside(l, x, z);
-  return 1.2 * smooth(d, -0.2, 2.6) * (1 - smooth(d, 3, 5)) * smooth(past, 0.5, l.r * 0.5) * smooth(Math.abs(z), 4, 8);
+  return 1.2 * smooth(d, -0.2, 2.6) * (1 - smooth(d, 3, 5)) * smooth(past, 0.5, l.r * 0.5) * smooth(Math.abs(z - l.z), 4, 8);
 }
-/** How bare the earth is, 0 to 1: the lanes, the middle, the lines down the hill and the way across its top. */
+/** How bare the earth is, 0 to 1: the lanes, the middle, the lines down the hill on both sides, the way across its top and the ways between the humps to the fields. */
 export function bare(x: number, z: number) {
-  const a = Math.abs(z), off = [...LANES.map((l) => Math.abs(outside(l, x, z))), Math.max(a - 0.8, x - 662), Math.max(Math.abs(a - 38), 574 - x, x - 662), Math.max(Math.abs(x - 662) - 1, a - 38)];
+  const a = Math.abs(z), off = [...LANES.map((l) => Math.abs(outside(l, x, z))), Math.max(a - 0.8, x - 790), Math.max(Math.abs(a - 38), 574 - x, x - 662), Math.max(Math.abs(a - 80), 580 - x, x - 662), Math.max(Math.abs(a - 50), 662 - x, x - 760), Math.max(Math.abs(x - 662) - 1, a - 80), Math.max(Math.abs(x - 458), 25 - a, a - 83), Math.max(Math.abs(a - 83), 458 - x, x - 471), Math.max(Math.abs(x - 563), 27 - a, a - 70)];
   return 1 - smooth(Math.min(...off), 1.5, 3.6);
 }
 
@@ -81,11 +92,14 @@ export function surface(x: number, z: number): number {
   return FLOOR + relief(x, z) + h;
 }
 /** Tents and posts: round, r metres. */
-export const TENTS: readonly { x: number; z: number; hue: string }[] = [{ x: 474, z: -38, hue: '#d8352f' }, { x: 482, z: -38.5, hue: '#f0ede4' }, { x: 524, z: 38, hue: '#148a8a' }, { x: 516, z: 38.5, hue: '#e0a020' }, { x: 556, z: -37, hue: '#2b5fd9' }];
+export const TENTS: readonly { x: number; z: number; hue: string }[] = [{ x: 474, z: -38, hue: '#d8352f' }, { x: 482, z: -38.5, hue: '#f0ede4' }, { x: 524, z: 38, hue: '#148a8a' }, { x: 516, z: 38.5, hue: '#e0a020' }, { x: 556, z: -37, hue: '#2b5fd9' }, { x: 520, z: -83, hue: '#e0a020' }, { x: 528, z: -83.5, hue: '#d8352f' }, { x: 524, z: 83, hue: '#2b5fd9' }, { x: 744, z: 3, hue: '#148a8a' }];
 /** Chairs around a fire, inside the inner lane where nobody rides. */
 export const COFFEE = { x: 530, z: 6.2, r: 2.5 };
-/** Trees left standing between the lines of the hill. */
-export const TREES: readonly { x: number; z: number }[] = [-52, -27, 27, 52].flatMap((z, k) => Array.from({ length: 9 }, (_, i) => ({ x: 588 + i * 9 + 2.5 * Math.sin(i * 5 + k), z: z + 2.2 * Math.sin(i * 7 + k * 2) })));
+/** Five chairs stand at these angles, this far from the fire; tables in the gaps after chairs 1, 2 and 4, the other two gaps are the ways in. */
+export const chair = (i: number) => 0.35 + (i * 2 * Math.PI) / 5, CHAIR = 1.75, TABLES = [1, 2, 4] as const, TABLE = { far: 1.72, high: 0.4 };
+/** Trees left standing between the lines of the hill and around the bowl behind it. */
+const row = (z: number, k: number, n: number, x0: number, gap: number) => Array.from({ length: n }, (_, i) => ({ x: x0 + i * gap + 2.5 * Math.sin(i * 5 + k), z: z + 2.2 * Math.sin(i * 7 + k * 2) }));
+export const TREES: readonly { x: number; z: number }[] = [...[-52, -27, 27, 52].flatMap((z, k) => row(z, k, 9, 588, 9)), ...[-66, 66, -94, 94].flatMap((z, k) => row(z, k, 6, 598, 13)), ...[-37, 37, -64, 64, -82, 82].flatMap((z, k) => row(z, k, 8, 694, 14))];
 export const SOLID: readonly { x: number; z: number; r: number }[] = [...TREES.map((t) => ({ ...t, r: 0.55 })), ...TENTS.map(({ x, z }) => ({ x, z, r: 2.6 })), COFFEE, { x: PARK.x0 + 3, z: 4.6, r: 0.5 }, { x: PARK.x0 + 3, z: -4.6, r: 0.5 }];
 
 // ---------- one bike ----------
@@ -322,7 +336,7 @@ export function cruise(p: Other, all: readonly Other[], me: State | undefined, d
   for (const q of all) if (q !== p && q.lane === p.lane) { const gap = (((q.at - p.at) % whole) + whole) % whole; if (gap < 9) want = Math.min(want, q.o.v * (gap / 9)); }
   if (me) { const dx = me.x - o.x, dz = me.z - o.z, ahead = dx * Math.cos(o.yaw) + dz * Math.sin(o.yaw), aside = Math.abs(dz * Math.cos(o.yaw) - dx * Math.sin(o.yaw)); if (ahead > 0 && ahead < 8 && aside < 1.2) want = Math.min(want, Math.max(0.8, me.v * 0.8)); }
   const ground = lane(l, p.at);
-  if (p.lane === 1 && ground.yaw === 0) want = Math.min(want, 7.5); // rollers
+  if (l.rolling && ground.yaw === 0) want = Math.min(want, 7.5); // rollers
   const slope = climb(o.x, o.z, o.yaw);
   if (slope > 0.05) want = Math.min(want, 5.5);
   const push = clamp((want - o.v) * 1.5, -5, o.v < 6 ? 4.5 : 2.4) + G * Math.max(0, Math.sin(slope)); // they pedal against the hill, not against a ramp

@@ -9,10 +9,11 @@ import { unpack } from './body';
 import { camp } from './camp';
 import { label, pick, slim, tallFor } from './crowd';
 import { Figure } from './figure';
-import { SUN, forest, frosty, photos, white } from './forest';
+import { SUN, forest, frosty, photos, white, type Season } from './forest';
 import { makeLens } from './lens';
 import { limp, stiff, tumble, type Heap } from './fall';
-import { FLOOR, LANES, PARK, SOLID, cruise, enter, fend, lap, meet, other, relief, remount, roam, stance, surface, type Crash, type Jump, type Other } from './park';
+import { COFFEE, FLOOR, LANES, PARK, SOLID, cruise, enter, fend, lap, meet, other, relief, remount, roam, stance, surface, type Crash, type Jump, type Other } from './park';
+import { body, joints, known, mounting, mug, plan, seated, settled, total, type Body, type Plan } from './stroll';
 import figure from './textures/rider.bin?url';
 import { DROP, END, GATES, LINE, RAMP, TOP, braking, bump, climbLimit, flipTime, guide, height, middle, narrow, pose, press, spec, start, step, stopping, TRUNK, turnRadius, type Keys, type Spec, type State } from './physics';
 
@@ -27,9 +28,10 @@ const PARK_PANEL = `<div class="ride-park" hidden><table><thead><tr><td></td><th
     <tbody><tr><th colspan="3" scope="rowgroup">Прыжок</th></tr>${row('Трюк', 'trick')}${row('Очки', 'points')}${row('Длина', 'far')}${row('В воздухе', 'time')}${row('Высота', 'high')}</tbody></table>
   <div class="ride-notes"><h2>Сейчас катаются</h2><ul></ul></div>
   <div class="ride-notes"><h2>Управление</h2><p>${touch ? 'Ведите левым пальцем вбок: чем дальше, тем круче поворот. Отпустите руль перед рампой, и райдер сам выедет на её середину. «Заново» — обратно к воротам.' : 'Вверх — крутить, вниз — тормоз, влево и вправо — поворот. Отпустите стрелки перед рампой, и райдер сам выедет на её середину. R — обратно к воротам.'}</p></div>
+  <div class="ride-notes"><h2>Где что</h2><p>За воротами — трамплины по кругу, за ними холм с линиями вниз. Слева за валом поле с земляными трамплинами, справа — волны и деревянные рампы. За холмом чаша: вниз с вершины и обратно.</p><p>Костёр с кофе — между трамплинами, в центре лагеря. ${touch ? 'Притормозите рядом и нажмите «Сесть у костра»' : 'Притормозите рядом и нажмите Enter'}: райдер слезет с велосипеда, сядет на стул и возьмёт кружку. ${touch ? 'Руль поворачивает камеру, «Газ» — обратно на велосипед' : 'Стрелки влево и вправо поворачивают камеру, вверх — обратно на велосипед'}.</p></div>
   <div class="ride-notes"><h2>Трюки в полёте</h2><p>${touch ? '«Тормоз» — сальто назад, «Газ» — сальто вперёд, руль вбок — оборот на 360°, «Без рук» — руки в стороны' : 'Вниз — сальто назад, вверх — сальто вперёд, влево и вправо — оборот на 360°, пробел — руки в стороны'}. Нажимайте уже в воздухе и держите почти весь оборот: отпустите, и райдер докрутит сам. Не докрутили или не вернули руки на руль — падение. Два трюка в одном прыжке стоят вдвое дороже.</p></div>
   <div class="ride-notes"><h2>Что это за числа</h2><p>Длина — от края рампы до касания, высота — от земли под велосипедом до середины между колёсами в верхней точке. Полёт считается по скорости и углу вылета, без сопротивления воздуха.</p></div></div>`;
-const PANEL = `<div class="ride-boost ride-season"><span id="season-label">Сезон</span><div class="seg" role="group" aria-labelledby="season-label"><button type="button" value="summer" aria-pressed="true">Лето</button><button type="button" value="winter" aria-pressed="false">Зима</button></div></div>
+const PANEL = `<div class="ride-boost ride-season"><span id="season-label">Сезон</span><div class="seg" role="group" aria-labelledby="season-label"><button type="button" value="spring" aria-pressed="false">Весна</button><button type="button" value="summer" aria-pressed="true">Лето</button><button type="button" value="autumn" aria-pressed="false">Осень</button><button type="button" value="winter" aria-pressed="false">Зима</button></div></div>
   <div class="ride-course"><div class="ride-boost"><span id="boost-label">Разница</span><div class="seg" role="group" aria-labelledby="boost-label"><button type="button" value="1" aria-pressed="false">Как есть</button><button type="button" value="1.8" aria-pressed="true">Усилена</button></div></div>
   <div class="ride-result" aria-live="polite" hidden></div>
   <table><thead><tr><td></td><th scope="col"><i></i><span data-v="a-name"></span></th><th scope="col"><i></i><button type="button" class="rival" popovertarget="picker" title="Выбрать призрака" data-v="b-name"></button></th></tr></thead>
@@ -64,17 +66,17 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     piece.catch(() => {}); // reported where it is awaited
     return piece;
   }
-  const CROWD = [0, 0, 0, 1, 1, 2, 2], [mine, rival, person = { height: 178 }] = first;
+  const CROWD = [0, 0, 0, 1, 1, 2, 2, 3, 4, 5], [mine, rival, person = { height: 178 }] = first;
   for (const [m, kind] of [[mine, 'own'], [rival, 'ghost']] as const) early.set(JSON.stringify(job(m, person, kind)), order(m, person, kind));
   const who = pick(CROWD.length, mine.name), guests = who.map((m) => order(m, { height: tallFor(m) }, 'guest'));
   const { photo, loaded } = photos(), files = Promise.all([shape(), loaded]);
   files.catch(() => {}); // reported where they are awaited
   // ---------- scene ----------
-  container.innerHTML = `<div class="ride-view"><p>Загрузка поездки…</p></div><div class="ride-foot"><p aria-live="polite" data-v="stage"></p><div><i></i></div><button type="button" class="btn" data-go="park" disabled>В байк-парк</button><button type="button" class="btn" data-go="again">Заново</button><button type="button" class="btn" data-go="more" aria-controls="inspector" aria-expanded="false">Таблица</button></div>
+  container.innerHTML = `<div class="ride-view"><p>Загрузка поездки…</p><button type="button" class="btn ride-sit" hidden></button></div><div class="ride-foot"><p aria-live="polite" data-v="stage"></p><div><i></i></div><button type="button" class="btn" data-go="park" disabled>В байк-парк</button><button type="button" class="btn" data-go="again">Заново</button><button type="button" class="btn" data-go="more" aria-controls="inspector" aria-expanded="false">Таблица</button></div>
       <div class="ride-touch"><div class="ride-pad"><span><i>Руль</i></span></div>${([['trick', 'Без рук'], ['down', 'Тормоз'], ['up', 'Газ']] as const).map(([k, t]) => `<button type="button" data-k="${k}">${t}</button>`).join('')}</div>`;
   panel.innerHTML = PANEL;
   const view = container.querySelector<HTMLElement>('.ride-view')!, again = container.querySelector<HTMLElement>('[data-go="again"]')!, hop = container.querySelector<HTMLButtonElement>('[data-go="park"]')!, bar = container.querySelector<HTMLElement>('.ride-foot i')!;
-  const more = container.querySelector<HTMLElement>('[data-go="more"]')!, now = panel.querySelector<HTMLElement>('.ride-now')!, result = panel.querySelector<HTMLElement>('.ride-result')!;
+  const sit = container.querySelector<HTMLButtonElement>('.ride-sit')!, more = container.querySelector<HTMLElement>('[data-go="more"]')!, now = panel.querySelector<HTMLElement>('.ride-now')!, result = panel.querySelector<HTMLElement>('.ride-result')!;
   const cells = new Map([...container.querySelectorAll<HTMLElement>('[data-v]'), ...panel.querySelectorAll<HTMLElement>('[data-v]')].map((e) => [e.dataset.v!, e]));
   const renderer = new THREE.WebGLRenderer({ antialias: false }); // the lens smooths edges itself
   renderer.debug.checkShaderErrors = import.meta.env.DEV; // the check waits for every shader in turn
@@ -118,14 +120,15 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     return mat;
   });
 
-  let winter = false;
+  let season: Season = 'summer';
   function theme() {
     const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-    world.air(dark, winter);
+    world.air(dark, season);
+    const winter = season === 'winter';
     base.lamps(dark);
     stopLine.color.set(cssColor('--hot', '#e8430a'));
-    sun.color.set(dark ? '#a9c4ea' : winter ? '#fff0dc' : '#ffe3b8');
-    sun.intensity = winter ? (dark ? 1.5 : 2.6) : dark ? 2.6 : 5.5; // clouds, and the snow throws light back
+    sun.color.set(dark ? '#a9c4ea' : { spring: '#fff0d2', summer: '#ffe3b8', autumn: '#ffcf94', winter: '#fff0dc' }[season]);
+    sun.intensity = winter ? (dark ? 1.5 : 2.6) : dark ? 2.6 : season === 'autumn' ? 5 : 5.5; // clouds, and the snow throws light back
     lens.beam.copy(sun.color).multiplyScalar(dark ? 0.016 : 0.013);
     scene.environment?.dispose();
     scene.environment = light.fromScene(world.around).texture;
@@ -174,6 +177,9 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     free = false; // in the park
     private figure: Figure;
     private inner: THREE.Group;
+    private leg?: THREE.Mesh; // holds the bike while nobody is on it
+    /** The rider walks or sits on their own. */
+    afoot = false;
     private loose = new THREE.Group(); // carries the rider who has come off, millimetres
     /** The fall: bike and rider on their own. */
     wreck?: { bike: Heap; body: Heap; rest: THREE.Vector3[]; time: number };
@@ -230,6 +236,15 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
       this.figure.group.traverse((o) => { if (!(o instanceof THREE.Mesh)) moving.add(o); });
       weld(this.figure.group, moving, this.geos, only);
       if (guest) this.root.add((this.name = label(model.name)));
+      if (!ghost && !guest) {
+        const from = new THREE.Vector3(-45, -25, -40), way = new THREE.Vector3(-95, p.groundY + 20, -190).sub(from);
+        this.leg = new THREE.Mesh(new THREE.CapsuleGeometry(8, way.length(), 4, 10), mats.metal);
+        this.leg.position.copy(from).addScaledVector(way, 0.5);
+        this.leg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), way.normalize());
+        this.leg.castShadow = true;
+        this.leg.visible = false;
+        inner.add(this.leg);
+      }
       if (!ghost) return;
       const veil = new THREE.MeshBasicMaterial({ transparent: true, colorWrite: false }), solid: THREE.Mesh[] = []; // depth first: the ghost shows its outside only
       this.cloth.push(veil);
@@ -271,7 +286,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
       this.root.rotation.set(0, -(at?.yaw ?? o.yaw), 0);
       this.tilt.rotation.z = (at ? at.pitch : Math.atan2(height(o.x + L * Math.cos(o.yaw)) - height(o.x), L)) + o.lift - o.dip;
       this.tilt.position.y = L * Math.sin(o.dip); // braking turns the bike about the front contact
-      this.figure.move(o.crank, o.steer, o.lean, o.up, o.hands);
+      if (!this.afoot) this.figure.move(o.crank, o.steer, o.lean, o.up, o.hands);
       this.roll.rotation.x = o.lean;
       for (const t of this.turn) t.quaternion.setFromAxisAngle(this.axis, -o.steer);
       if (this.name) {
@@ -303,6 +318,21 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
       scene.add(this.loose);
       this.loose.add(this.figure.group);
     }
+    /** The rider leaves the standing bike; returns where the joints are. */
+    leave() {
+      this.draw();
+      this.root.updateMatrixWorld(true);
+      const now = this.figure.joints.map((p) => p.clone().applyMatrix4(this.figure.group.matrixWorld));
+      scene.add(this.loose);
+      this.loose.add(this.figure.group);
+      this.afoot = this.leg!.visible = true;
+      return now;
+    }
+    /** Lays the rider over joints anywhere in the world. */
+    put(j: THREE.Vector3[]) {
+      this.loose.position.copy(j[0]!);
+      this.figure.drape(j.map((p) => p.clone().sub(this.loose.position).multiplyScalar(1000)));
+    }
     private lie({ bike, body, rest }: NonNullable<Ride['wreck']>) {
       const now = bike.knots.map((k) => new THREE.Vector3(k.x, k.y, k.z)), frame = ([a, b, r, l]: THREE.Vector3[]) => { const x = b!.clone().sub(a!).normalize(), y = r!.clone().sub(l!).cross(x).normalize(); return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y))); };
       this.root.quaternion.copy(frame(now)).multiply(frame(rest).invert());
@@ -315,8 +345,10 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     }
     /** Back on the bike. */
     rise() {
-      if (!this.wreck) return;
+      if (!this.wreck && !this.afoot) return;
       this.wreck = undefined;
+      this.afoot = false;
+      if (this.leg) this.leg.visible = false;
       this.inner.add(this.figure.group);
       this.loose.removeFromParent();
     }
@@ -325,6 +357,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
       scene.remove(this.root);
       this.root.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
       this.geos.dispose();
+      this.leg?.geometry.dispose();
       this.figure.dispose();
       this.name?.material.map?.dispose();
       this.name?.material.dispose();
@@ -347,7 +380,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
   let jumped: Jump | undefined, best: Jump | undefined, since = 9, struck = ''; // seconds since the last landing; whom you ran into
   let carried = { left: false, right: false, up: false, down: false }; // keys held since before the take-off: they are riding, not a trick
   const others: Other[] = [];
-  const JERSEYS = ['#d8352f', '#e0a020', '#2b5fd9', '#3f8f4f', '#f0ede4', '#7a4fc9', '#148a8a'];
+  const JERSEYS = ['#d8352f', '#e0a020', '#2b5fd9', '#3f8f4f', '#f0ede4', '#7a4fc9', '#148a8a', '#e8500a', '#b8c4cc', '#c23a7a'];
   function gather(i: number, piece: Piece) {
     const m = who[i]!, on = CROWD[i]!, k = i - CROWD.indexOf(on), bike = new Ride(m, piece, false, { height: tallFor(m), jersey: JERSEYS[i]! });
     const at = other(bike.spec.L, on, ((k + 0.4 * on) * lap(LANES[on]!)) / CROWD.filter((n) => n === on).length, 9.4 + (i % 4) * 0.2);
@@ -360,6 +393,65 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
   function names() {
     panel.querySelector('.ride-park ul')!.replaceChildren(...who.map((m) => { const li = document.createElement('li'), dot = document.createElement('i'); dot.style.background = m.paint; li.append(dot, m.name); return li; }));
   }
+  // ---------- coffee ----------
+  /** Off the bike: `u` seconds into the visit, running backwards on the way back; without a plan the bike is still braking. */
+  let visit: { plan?: Plan; u: number; back: boolean; sip: number; from: Body; now?: Body } | undefined, apart = 0; // how much the camera has left the bike
+  const cup = base.mug(), eye = new THREE.Vector3(), aim = new THREE.Vector3();
+  const tall = () => rider.height / 100;
+  const flat = (o: State) => Math.abs(surface(o.x, o.z) - FLOOR) < 0.05 && Math.abs(surface(o.x + me.spec.L * Math.cos(o.yaw), o.z + me.spec.L * Math.sin(o.yaw)) - FLOOR) < 0.05;
+  const canSit = () => me.free && !me.wreck && !visit && !me.state.air && Math.abs(me.state.v) < 4 && Math.hypot(me.state.x - COFFEE.x, me.state.z - COFFEE.z) < 8 && flat(me.state);
+  const resting = () => !!visit?.plan && !visit.back && visit.u >= total(visit.plan);
+  /** To the chair, or back from it; false if neither makes sense now. */
+  function coffee() {
+    if (canSit()) visit = { u: 0, back: false, sip: 0, from: undefined! };
+    else if (resting()) { visit!.back = true; visit!.u = Math.min(visit!.u, settled(visit!.plan!)); }
+    else return false;
+    prompt();
+    return true;
+  }
+  function prompt() {
+    const text = canSit() ? 'Сесть у костра' : resting() ? 'Вернуться на велосипед' : '';
+    if (sit.hidden !== !text) sit.hidden = !text;
+    const whole = touch || !text ? text : `${text} — Enter`;
+    if (text && sit.textContent !== whole) sit.textContent = whole;
+  }
+  function visiting(v: NonNullable<typeof visit>) {
+    const o = me.state;
+    if (!v.plan) {
+      roam(o, me.spec, { steer: 0, gas: 0, brake: 1 }, DT);
+      fend(o, SOLID);
+      look += (o.yaw - look) * 2.6 * DT;
+      if (Math.abs(o.v) > 0.08) return;
+      Object.assign(o, { v: 0, lean: 0, leanRate: 0, steerRate: 0, up: 0, upRate: 0 });
+      v.plan = plan(o, me.spec.L);
+      v.from = known(me.leave(), o.yaw);
+      cup.visible = true;
+      eye.copy(camera.position);
+      camera.getWorldDirection(aim).multiplyScalar(6).add(eye);
+      return;
+    }
+    v.u += v.back ? -DT : DT;
+    o.lean = -0.09 * THREE.MathUtils.smoothstep(v.u, 0, 1);
+    const calm = v.u - settled(v.plan), beat = calm % 9; // a sip now and then
+    v.sip += (Number(!v.back && calm > 1 && beat > 2 && beat < 4) - v.sip) * 3.2 * DT;
+    const b = (v.now = body(v.plan, Math.max(0, v.u), v.back, v.sip, v.from, tall(), surface));
+    const inChair = seated(v.plan, v.u) && !v.back, home = v.back && mounting(v.u);
+    if (inChair) { // three quarters from the front, over the fire
+      const a = Math.atan2(b.hip.z - COFFEE.z, b.hip.x - COFFEE.x), gap = v.plan.path.at(-14) ?? v.plan.path[0]!, s = Math.sin(Math.atan2(gap.z - COFFEE.z, gap.x - COFFEE.x) - a) < 0 ? -1 : 1, turned = a + s * 2.2 + 0.12 * Math.sin(v.u * 0.2) + swing;
+      swing = THREE.MathUtils.clamp(swing + asked * 0.9 * DT, -1.2, 1.2);
+      toEye.set(COFFEE.x + 2.7 * Math.cos(turned), FLOOR + 1.45, COFFEE.z + 2.7 * Math.sin(turned));
+      toAim.set(COFFEE.x, FLOOR + 0.55, COFFEE.z).lerp(b.chest, 0.72);
+    } else {
+      toEye.set(b.hip.x - Math.cos(b.yaw) * 3, FLOOR + 1.9, b.hip.z - Math.sin(b.yaw) * 3);
+      toAim.copy(b.chest).setY(FLOOR + 1.1);
+    }
+    eye.lerp(toEye, 1.6 * DT);
+    aim.lerp(toAim, 3 * DT);
+    apart += (Number(!home) - apart) * (home ? 3 : 2) * DT;
+    if (v.back && v.u <= 0) { me.rise(); o.lean = 0; visit = undefined; swing = 0; }
+  }
+  let swing = 0; // how far you have looked around from the chair
+  const toEye = new THREE.Vector3(), toAim = new THREE.Vector3();
   /** Through the gate, or straight there by the button. */
   function arrive(ride: boolean) {
     if (!ride) { me.reset(); Object.assign(me.state, { x: PARK.x0 + 10, v: 4 }); look = 0; }
@@ -373,6 +465,10 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
   }
   /** What belongs to the course or to the park only. */
   function place() {
+    visit = undefined;
+    apart = swing = 0;
+    cup.visible = false;
+    prompt();
     const park = me.free, cam = sun.shadow.camera, w = park ? AROUND : AHEAD, h = park ? AROUND : ASIDE;
     ghost.root.visible = !park;
     Object.assign(cam, { left: -w, right: w, top: h, bottom: -h });
@@ -422,6 +518,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     set('person', `Райдер на обоих один и тот же: ${num(rider.height)} см, 75 кг.`);
   }
   function live() {
+    prompt();
     if (me.free) {
       const size = (id: string, f: (j: Jump) => string) => { set(`a-${id}`, jumped ? f(jumped) : '—'); set(`b-${id}`, best ? f(best) : '—'); };
       size('trick', (j) => j.trick || 'Прыжок');
@@ -429,7 +526,7 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
       size('far', (j) => `${num(j.far, 1)} м`);
       size('time', (j) => `${num(j.time, 1)} с`);
       size('high', (j) => `${num(j.high, 1)} м`);
-      return set('stage', `${num(Math.abs(me.state.v) * 3.6)} км/ч. ${me.wreck ? `${struck ? `Столкновение: ${struck}` : 'Падение'}. Сейчас встанем` : me.state.air > 0.25 ? 'Полёт' : since < 3 && jumped ? `${jumped.trick || 'Прыжок'}, ${num(jumped.far, 1)} м: ${num(jumped.points)} очков` : 'Разгонитесь и заезжайте на рампу'}`);
+      return set('stage', `${num(Math.abs(me.state.v) * 3.6)} км/ч. ${visit ? !visit.plan ? 'Тормозим у костра' : resting() ? 'Кофе у костра' : visit.back ? 'Обратно на велосипед' : 'Идём к костру' : me.wreck ? `${struck ? `Столкновение: ${struck}` : 'Падение'}. Сейчас встанем` : me.state.air > 0.25 ? 'Полёт' : since < 3 && jumped ? `${jumped.trick || 'Прыжок'}, ${num(jumped.far, 1)} м: ${num(jumped.points)} очков` : 'Разгонитесь и заезжайте на рампу'}`);
     }
     for (const [k, r] of [['a', me], ['b', ghost]] as const) {
       const o = r.state;
@@ -497,6 +594,8 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
         remount(g.at, hip.x, hip.z);
       }
       if (me.free) {
+        if (visit) { visiting(visit); continue; }
+        apart -= apart * 3 * DT;
         const o = me.state, wreck = me.wreck;
         if (wreck) {
           const hip = lies(wreck);
@@ -554,15 +653,23 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
   function roaming() {
     const o = me.state, c = Math.cos(look), n = Math.sin(look), back = camera.aspect < 1 ? 6.4 : 5.4, x = o.x + c * 0.5, z = o.z + n * 0.5, cx = x - c * back, cz = z - n * back;
     camera.position.set(cx, Math.max(lift + 2.5, surface(cx, cz) + 1.2), cz);
-    camera.lookAt(x + c * 3, (lift + o.mid) / 2 + 0.95, z + n * 3);
+    const ahead = new THREE.Vector3(x + c * 3, (lift + o.mid) / 2 + 0.95, z + n * 3), seen = new THREE.Vector3(x, o.mid + 0.9, z);
+    if (apart > 0.001) { camera.position.lerp(eye, apart); ahead.lerp(aim, apart); if (visit?.now) seen.lerp(visit.now.chest, apart); }
+    camera.lookAt(ahead);
+    if (visit?.now && visit.plan) {
+      const m = mug(visit.plan, visit.u, visit.now, visit.sip, surface);
+      me.put(joints(visit.now, tall()));
+      cup.position.copy(m.at);
+      cup.rotation.set(0, -m.yaw, m.tip, 'YXZ');
+    }
     shine(sun.target.position.set(x + c * 14, FLOOR + relief(o.x, o.z), z + n * 14), (2 * AROUND) / WIDE, (4 * AROUND) / WIDE);
-    world.follow(camera, x, o.mid + 0.9, z, renderer.domElement.height);
+    world.follow(camera, seen.x, seen.y, seen.z, renderer.domElement.height);
     base.burn(performance.now() / 1000);
     lens.render();
   }
   function draw() {
     me.draw();
-    for (const g of crowd) if ((g.bike.root.visible = me.state.x > 330)) g.bike.draw();
+    for (const g of crowd) if ((g.bike.root.visible = me.state.x > 330 && Math.hypot(g.at.o.x - me.state.x, g.at.o.z - me.state.z) < 140 /* the rest is haze */)) g.bike.draw();
     if (me.free) return roaming();
     ghost.draw();
     ghost.fade(me.state);
@@ -598,6 +705,8 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
     if (k === 'trick' && (!me.free || (e.target as Element).closest?.('button'))) return; // the space bar still presses buttons
     if (k) { keys[k] = true; e.preventDefault(); }
     else if (e.code === 'KeyR') restart();
+    else if (e.code === 'Enter' && !(e.target as Element).closest?.('button:not([aria-pressed=true])') /* the tab that opened the ride keeps the focus */ && coffee()) e.preventDefault();
+    if (k === 'up' && !e.repeat && resting()) coffee();
   });
   addEventListener('keyup', (e) => { const k = CODES[e.code]; if (k) keys[k] = false; });
   // the wheel under the thumb: it starts where the finger lands, the way it moves is how far you steer
@@ -616,14 +725,15 @@ export async function mountRide(container: HTMLElement, panel: HTMLElement, firs
   document.addEventListener('visibilitychange', () => { last = 0; release(); if (!document.hidden) stayAwake(); });
   for (const b of container.querySelectorAll<HTMLElement>('.ride-touch button')) {
     const k = b.dataset.k as keyof typeof keys;
-    b.addEventListener('pointerdown', (e) => { b.setPointerCapture(e.pointerId); keys[k] = true; });
+    b.addEventListener('pointerdown', (e) => { b.setPointerCapture(e.pointerId); keys[k] = true; if (k === 'up' && resting()) coffee(); });
     for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, () => { keys[k] = false; });
     b.addEventListener('contextmenu', (e) => e.preventDefault());
   }
   again.addEventListener('click', () => { again.blur(); restart(); }); // or the space bar of a trick would press it
+  sit.addEventListener('click', () => { sit.blur(); coffee(); });
   hop.addEventListener('click', () => { hop.blur(); if (me.free) { me.free = false; restart(); } else arrive(false); });
   for (const b of panel.querySelectorAll<HTMLButtonElement>('.ride-season button')) b.addEventListener('click', () => {
-    winter = b.value === 'winter';
+    season = b.value as Season;
     for (const x of panel.querySelectorAll('.ride-season button')) x.setAttribute('aria-pressed', String(x === b));
     theme();
     if (!frameId) draw(); // the table is open over a paused ride

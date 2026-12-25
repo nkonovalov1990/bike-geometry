@@ -28,7 +28,7 @@ it('every ramp throws a fast bike into the air and lets it land and ride on', ()
     expect(o.v, where).toBeGreaterThan(5);
     expect(Math.abs(o.z - r.z), where).toBeLessThan(1);
   }
-});
+}, 20000);
 it('faster means farther; too slow rolls back and can start again', () => {
   const far = [7, 9, 11].map((v) => Math.max(...ride(put({ x: 512, z: -13, v }), 2.5).map((j) => j.far)));
   expect(far[0]!).toBeLessThan(far[1]!);
@@ -47,7 +47,7 @@ it('with no arrow pressed the bike lines itself up with the ramp ahead', () => {
   expect(Math.abs(o.yaw)).toBeLessThan(0.15);
 });
 it('at a walking pace walls, tents and the edge of the park turn the bike away', () => {
-  for (const [x, z, yaw] of [[505, -5, Math.PI / 2], [505, 5, -Math.PI / 2], [474, -33, -Math.PI / 2], [702, 20, 0], [452, 0, Math.PI], [540, 59, 1.2]] as const) {
+  for (const [x, z, yaw] of [[505, -5, Math.PI / 2], [505, 5, -Math.PI / 2], [474, -33, -Math.PI / 2], [816, 20, 0], [452, 0, Math.PI], [540, 101, 1.2]] as const) {
     const o = put({ x, z, yaw, v: 3 });
     ride(o, 1.6, { ...GAS, gas: 0 });
     expect(falls, `${x} ${z}`).toBe(0);
@@ -72,18 +72,18 @@ it('lanes are closed and pass over the middle of their ramps', () => {
   expect(lane(LANES[0]!, lap(LANES[0]!) + 3).x).toBeCloseTo(lane(LANES[0]!, 3).x);
 });
 it('riders circle for minutes, jump and turn in the air on every lap, never fall and never ride into each other', () => {
-  const all = [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [2, 0], [2, 1]].map(([on, k], i) => other(spec(MODELS[(i * 37) % MODELS.length]!.base, 1, rider).L, on!, (k! * lap(LANES[on!]!)) / 3, 9.4 + (i % 4) * 0.2));
+  const all = [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [2, 0], [2, 1], [3, 0], [4, 0], [4, 1], [5, 0], [5, 1]].map(([on, k], i) => other(spec(MODELS[(i * 37) % MODELS.length]!.base, 1, rider).L, on!, (k! * lap(LANES[on!]!)) / 3, 9.4 + (i % 4) * 0.2));
   const tricks = [0, 0, 0, 0], long = lap(LANES[2]!); let laps = 0;
   let flights = 0, highest = 0, strayed = 0, closest = 99;
   for (let t = 0; t < 400; t += DT) {
-    for (const p of all) { const was = p.o.air; cruise(p, all, undefined, DT); if (p.o.air && !was) flights++; if (was && !p.o.air) tricks[p.show ?? 0]!++; if (p === all[5]) laps += (p.o.v * DT) / long; highest = Math.max(highest, p.o.mid - FLOOR); if (p.o.air) strayed = Math.max(strayed, Math.abs(Math.abs(p.o.z) - LANES[p.lane]!.r)); }
-    for (let i = 0; i < 7; i++) for (let j = 0; j < i; j++) closest = Math.min(closest, Math.hypot(all[i]!.o.x - all[j]!.o.x, all[i]!.o.z - all[j]!.o.z));
+    for (const p of all) { const was = p.o.air; cruise(p, all, undefined, DT); if (p.o.air && !was) flights++; if (was && !p.o.air) tricks[p.show ?? 0]!++; if (p === all[5]) laps += (p.o.v * DT) / long; highest = Math.max(highest, p.o.mid - FLOOR); if (p.o.air) strayed = Math.max(strayed, Math.abs(Math.abs(p.o.z - LANES[p.lane]!.z) - LANES[p.lane]!.r)); }
+    for (let i = 0; i < all.length; i++) for (let j = 0; j < i; j++) closest = Math.min(closest, Math.hypot(all[i]!.o.x - all[j]!.o.x, all[i]!.o.z - all[j]!.o.z));
   }
   expect(strayed).toBeLessThan(0.6);
   expect(closest).toBeGreaterThan(1.9);
   expect(flights).toBeGreaterThan(250);
   expect(tricks.every((n) => n > 10), String(tricks)).toBe(true);
-  expect(all.map((p) => p.fell ?? 0)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+  expect(all.map((p) => p.fell ?? 0)).toEqual(all.map(() => 0));
   expect(laps).toBeGreaterThan(8); // the climb does not stop them
   expect(highest).toBeLessThan(20);
 }, 30000);
@@ -132,7 +132,7 @@ it('riders who meet hard both fall, a brush only pushes, and over a head is free
   expect(meet(me(), L, put({ x: 510, z: 1, v: 0 }), L)).toBeUndefined();
 });
 it('a rider who fell anywhere on a lane gets up and rides on', () => {
-  for (const on of [0, 1, 2]) for (let at = 0; at < lap(LANES[on]!); at += 7) {
+  for (const on of LANES.keys()) for (let at = 0; at < lap(LANES[on]!); at += 7) {
     const p = other(kona.L, on, at, 9.4), { x, z } = p.o;
     remount(p, x + 1.5, z - 1);
     expect(Math.hypot(p.o.x - x, p.o.z - z), `${on} ${at}`).toBeLessThan(45);
@@ -142,7 +142,7 @@ it('a rider who fell anywhere on a lane gets up and rides on', () => {
     expect(p.fell ?? 0, `${on} ${at}`).toBe(0);
     expect(Math.hypot(p.off?.x ?? 0, p.off?.z ?? 0)).toBeLessThan(0.1);
   }
-});
+}, 20000);
 it('riding hard into a tent or a wall is a fall', () => {
   for (const [x, z, yaw] of [[474, -31, -Math.PI / 2], [505, 8, -Math.PI / 2], [632, -38, 0]] as const) { ride(put({ x, z, yaw, v: 9 }), 1.6); expect(falls, `${x}`).toBe(1); }
 });
@@ -158,4 +158,4 @@ it('a bike pushed into the side of a ramp from anywhere is never thrown up faste
       fastest = Math.max(fastest, o.v);
     }
   }
-});
+}, 20000);

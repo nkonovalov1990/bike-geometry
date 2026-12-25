@@ -38,18 +38,49 @@ export function photos(): { photo: Photos; loaded: Promise<unknown> } {
   return { photo, loaded };
 }
 
-/** 0 in summer, 1 in winter. */
-const snow = { value: 0 };
-/** Winter covers what faces the sky; `hold`: how much of it the surface keeps, 0 for what comes in from elsewhere and only shares the shader. */
-export function frosty<M extends THREE.MeshStandardMaterial>(mat: M, hold: number): M {
+export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
+/** 1 in winter: snow; 1 in autumn: fallen leaves. */
+const snow = { value: 0 }, litter = { value: 0 };
+/** What a season does to a colour: `share` of the plants of a kind take a hue between `a` and `b`, as light or dark as they were. */
+type Hue = readonly [r: number, g: number, b: number];
+type Tint = readonly [share: number, a: Hue, b: Hue];
+const PLAIN: Tint = [0, [1, 1, 1], [1, 1, 1]];
+const TINTS = {
+  needles: { spring: [0.3, [0.75, 1.2, 0.4], [0.85, 1.15, 0.5]], autumn: [0.12, [2, 1.05, 0.14], [1.7, 1.1, 0.2]] }, // larches among them
+  leaves: { spring: [1, [0.9, 1.35, 0.3], [1.1, 1.3, 0.35]], autumn: [1, [2.2, 1.2, 0.12], [2.3, 0.75, 0.1]] },
+  grass: { spring: [1, [0.6, 1.4, 0.3], [0.85, 1.35, 0.35]], autumn: [0.8, [1.5, 1.05, 0.42], [1.2, 1.1, 0.4]] },
+  fern: { spring: [1, [0.7, 1.35, 0.3], [0.9, 1.3, 0.35]], autumn: [1, [2, 0.85, 0.2], [1.6, 1.05, 0.3]] },
+  soil: { spring: [1, [0.62, 1.25, 0.45], [0.95, 1.15, 0.55]], autumn: [1, [1.35, 1, 0.5], [1.3, 0.9, 0.42]] },
+} satisfies Record<string, Partial<Record<Season, Tint>>>;
+type Turning = Record<'share' | 'hueA' | 'hueB', THREE.IUniform>;
+const turning = (): Turning => ({ share: { value: 0 }, hueA: { value: new THREE.Color() }, hueB: { value: new THREE.Color() } });
+const turns = Object.fromEntries(Object.keys(TINTS).map((k) => [k, turning()])) as Record<keyof typeof TINTS, Turning>, still = turning();
+/** The seasons on a material. Winter covers what faces the sky and autumn strews leaves on it; `hold`: how much of that the surface keeps, 0 for what comes in from elsewhere and only shares the shader. */
+export function frosty<M extends THREE.MeshStandardMaterial>(mat: M, hold: number, turn = still): M {
   const before = mat.onBeforeCompile, key = `${before} snow`;
   mat.onBeforeCompile = (s, renderer) => {
     before.call(mat, s, renderer);
-    Object.assign(s.uniforms, { snow, hold: { value: hold } });
-    s.fragmentShader = s.fragmentShader.replace('void main() {', 'uniform float snow, hold;\nvoid main() {')
+    Object.assign(s.uniforms, { snow, litter, ...turn, hold: { value: hold }, strewn: { value: mat.map === white || mat.alphaTest ? 0 : hold } });
+    s.vertexShader = s.vertexShader.replace('void main() {', `varying float vLot;
+void main() {
+ vLot = 0.5;
+ #ifdef USE_INSTANCING
+  vLot = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 437.5453);
+ #endif
+`);
+    s.fragmentShader = s.fragmentShader.replace('void main() {', 'uniform float snow, litter, hold, strewn, share; uniform vec3 hueA, hueB; varying float vLot;\nvoid main() {')
       .replace('#include <clearcoat_normal_fragment_begin>', `#include <clearcoat_normal_fragment_begin>
+ float up = dot(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), drift = 0.5 + 0.25 * sin(vMapUv.x * 1.9 + sin(vMapUv.y * 1.3) * 2.0) + 0.25 * sin(vMapUv.y * 2.3 + sin(vMapUv.x * 0.7) * 3.0);
+ if (vLot < share) diffuseColor.rgb = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)) * mix(hueA, hueB, mix(fract(vLot * 17.0), drift, 0.4));
+ if (litter * strewn > 0.0) { // a leaf in a cell of 14 cm, turned and moved by its own dice; far away only their mean colour
+  vec2 q = vMapUv * 20.0 + 0.9 * sin(vMapUv.yx * vec2(13.0, 17.0) + 1.7 * sin(vMapUv.xy * 7.0)), cell = mod(floor(q), 289.0);
+  vec3 dice = fract(sin(vec3(dot(cell, vec2(12.7, 31.1)), dot(cell, vec2(26.9, 18.3)), dot(cell, vec2(7.1, 41.7)))) * 437.585);
+  float a = dice.x * 6.2832, wide = max(fwidth(q.x), fwidth(q.y)), many = strewn * (0.25 + 0.7 * drift) * smoothstep(0.3, 0.8, up) ${mat.userData.trod ? '* (1.0 - 0.75 * smoothstep(0.2, 0.6, vTrod))' : ''};
+  vec2 leaf = mat2(cos(a), sin(a), -sin(a), cos(a)) * (fract(q) - 0.5 - 0.3 * (dice.yz - 0.5)) * vec2(1.0, 1.75);
+  float one = step(dice.z, many) * (1.0 - smoothstep(0.3, 0.3 + wide, length(leaf) + 0.05 * sin(6.0 * atan(leaf.y, leaf.x))));
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.6, 0.3, 0.035), vec3(0.42, 0.1, 0.025), dice.y * dice.y) * (0.6 + 0.5 * dice.x), mix(one, 0.17 * many, smoothstep(0.5, 1.4, wide)));
+ }
  if (snow > 0.0) {
-  float up = dot(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), drift = 0.5 + 0.25 * sin(vMapUv.x * 1.9 + sin(vMapUv.y * 1.3) * 2.0) + 0.25 * sin(vMapUv.y * 2.3 + sin(vMapUv.x * 0.7) * 3.0);
   float cover = snow * hold * smoothstep(0.2, 0.65, up) * mix(1.0, 0.9, drift) ${mat.userData.trod ? '* (1.0 - 0.4 * smoothstep(0.2, 0.6, vTrod))' : ''};
   diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.62, 0.7, 0.8), vec3(0.8, 0.84, 0.88), drift), cover);
   roughnessFactor = mix(roughnessFactor, 0.85, cover);
@@ -62,7 +93,7 @@ export function frosty<M extends THREE.MeshStandardMaterial>(mat: M, hold: numbe
 
 /** Towards the sun: from the right and a little ahead, so that shadows fall across the track. */
 export const SUN = new THREE.Vector3(0.3, 0.95, 0.72).normalize();
-const X0 = -60, X1 = 780, ROAD_END = PARK.x0 + 4, ROAD = 3.9, PATH = 0.62, CHUNK = 17, TAU = Math.PI * 2;
+const X0 = -60, X1 = 900, ROAD_END = PARK.x0 + 4, ROAD = 3.9, PATH = 0.62, CHUNK = 17, TAU = Math.PI * 2;
 /** The same forest every time. */
 const random = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
@@ -74,7 +105,8 @@ export function ground(x: number, z: number) {
   return height(x) + (x > PARK.x0 ? relief(x, z) : 0) + soft * smooth(away(x, z), 0, 14) * (out * 0.1 + 1.1 * Math.sin(x * 0.045 + side) + 0.6 * Math.sin(x * 0.13 + z * 0.11 + side) + 0.8);
 }
 
-type Kind = 'spruce' | 'pine' | 'grass' | 'rock' | 'fern';
+type Kind = 'spruce' | 'pine' | 'birch' | 'grass' | 'rock' | 'fern' | 'flower';
+const TREE: ReadonlySet<Kind> = new Set(['spruce', 'pine', 'birch']);
 export type Plant = { kind: Kind; x: number; z: number; size: number; turn: number; tone: number };
 /** Half the width of the track. */
 export const half = (x: number) => ROAD + (PATH - ROAD) * narrow(x);
@@ -118,10 +150,15 @@ export function plants(): Plant[] {
     if (Math.abs(z) > 15) for (let row = 0; row < 2; row++) more(w() < 0.3 ? 'pine' : 'spruce', PARK.x0 - 4 - row * 3.4 - w() * 2, z + w() * 2, 0.75 + w() * 0.6);
   }
   for (const t of TREES) more('pine', t.x, t.z, 0.8 + w() * 0.3);
-  for (let i = 0; i < 20000; i++) {
+  for (let i = 0; i < 40000; i++) {
     const x = PARK.x0 - 3 + w() * (PARK.x1 - PARK.x0 + 6), z = (w() * 2 - 1) * (PARK.side + 2);
     if (bare(x, z) < 0.2 + w() * 0.3 && surface(x, z) === FLOOR + relief(x, z) && !SOLID.some((t) => Math.hypot(x - t.x, z - t.z) < t.r + 0.3)) more(Math.abs(z) > PARK.side - 4 && w() < 0.4 ? 'fern' : 'grass', x, z, 0.45 + w() * 0.6);
   }
+  // birches in place of some trees of the edges, never beside the footpath, where the camera passes under the crowns
+  for (const p of open) if ((p.kind === 'spruce' || p.kind === 'pine') && Math.abs(p.z) > 9.9 && p.size > 0.6 && away(p.x, p.z) > 0 && (p.tone * 97) % 1 < 0.22) p.kind = 'birch';
+  // spring flowers in patches between the grass
+  const f = random(63), meadow = open.filter((p) => p.kind === 'grass');
+  for (const { x, z } of meadow) if (f() < 0.16 && Math.sin(x * 0.23 + z * 0.1) + Math.sin(z * 0.31 - x * 0.07) > -0.3) open.push({ kind: 'flower', x, z, size: 0.8 + f() * 0.6, turn: f() * TAU, tone: f() });
   return open;
 }
 
@@ -158,8 +195,8 @@ function limb({ y, length, turn, droop, second, steps, wide }: Limb) {
   return shade(g, (x, _, z) => 0.3 + 0.7 * Math.min(1, Math.hypot(x, z) / length));
 }
 /** Trunk with a root flare; the bark goes around it once. */
-function trunkOf(h: number, r: number, crown: number) {
-  const g = new THREE.CylinderGeometry(1, 1, 1, 10, 9), p = g.attributes.position!, uv = g.attributes.uv!, low = new THREE.Color(1.5, 1.45, 1.4), high = new THREE.Color(...(crown > 5 ? [3.4, 2, 1.2] : [1.5, 1.45, 1.4]) as [number, number, number]), c = new Float32Array(p.count * 3), k = new THREE.Color();
+function trunkOf(h: number, r: number, crown: number, tone: Hue = [1.5, 1.45, 1.4], top: Hue = tone) {
+  const g = new THREE.CylinderGeometry(1, 1, 1, 10, 9), p = g.attributes.position!, uv = g.attributes.uv!, low = new THREE.Color(...tone), high = new THREE.Color(...top), c = new Float32Array(p.count * 3), k = new THREE.Color();
   for (let i = 0; i < p.count; i++) {
     const t = Math.max(0, p.getY(i) + 0.5) ** 2.2, y = t * h, wide = r * (1 - 0.82 * t) * (1 + 0.5 * Math.exp(-y / 0.25));
     p.setXYZ(i, p.getX(i) * wide, y - 0.3, p.getZ(i) * wide);
@@ -184,7 +221,63 @@ function pine(near: boolean) {
     const t = (i + r() * 0.8) / rows;
     limbs.push(limb({ y: 8.4 + t * 7.2, length: (2.5 * Math.sin(0.5 + t * 2.2) + 0.35) * (0.7 + r() * 0.5), turn: (k + r() * 0.8) * (TAU / each) + i * 2.4, droop: 0.1 - t * 0.45 + r() * 0.15, second: r() < 0.5, steps: near ? 3 : 2, wide: near ? 0.85 : 1.3 }));
   }
-  return { crown: mergeGeometries(limbs), core: trunkOf(15.8, 0.26, 9) };
+  return { crown: mergeGeometries(limbs), core: trunkOf(15.8, 0.26, 9, undefined, [3.4, 2, 1.2]) };
+}
+function birch(near: boolean) {
+  const r = random(31), rows = near ? 12 : 7, each = near ? 6 : 4, limbs: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < rows; i++) for (let k = 0; k < each; k++) {
+    const t = (i + r() * 0.8) / rows;
+    limbs.push(limb({ y: 3.4 + t * 8.6, length: (2.1 * Math.sin(0.55 + t * 2.3) + 0.3) * (0.75 + r() * 0.45), turn: (k + r() * 0.7) * (TAU / each) + i * 2.4, droop: r() * 0.35 - 0.35 * t, second: r() < 0.5, steps: near ? 3 : 2, wide: near ? 0.95 : 1.4 }));
+  }
+  return { crown: mergeGeometries(limbs), core: trunkOf(12.6, 0.14, 4, [6.4, 6.5, 6.4]) };
+}
+/** Two birch branches one above the other, as in the photograph of the spruce: twigs, and on them as many leaves as the season has. */
+function twigs(leaves: number, big: number) {
+  const S = 512, e = document.createElement('canvas'), c = e.getContext('2d', { willReadFrequently: true })!, r = random(3);
+  e.width = e.height = S;
+  for (const mid of [S / 4, (S * 3) / 4]) {
+    const spots: [number, number][] = [], line = (x: number, y: number, x1: number, y1: number, w: number) => { c.lineWidth = w; c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo((x + x1) / 2, (y + y1) / 2 - 6, x1, y1); c.stroke(); };
+    c.strokeStyle = '#4a3a30';
+    line(0, mid, S - 14, mid, 7);
+    for (let i = 0; i < 26; i++) {
+      const x = 16 + i * 18, s = i % 2 ? 1 : -1, long = (S / 4 - 14) * Math.sin(0.5 + (i / 26) * 2.3) * (0.75 + r() * 0.25), x1 = Math.min(S - 12, x + long * 0.7), y1 = mid + s * long;
+      line(x, mid, x1, y1, 3.6);
+      for (let k = 1; k < 5; k++) { const t = k / 5, px = x + (x1 - x) * t, py = mid + (y1 - mid) * t, qx = Math.min(S - 10, px + 26 + r() * 14), qy = py + (r() - 0.5) * 44; line(px, py, qx, qy, 2.2); spots.push([px, py], [qx, qy]); }
+      spots.push([x1, y1], [x, mid]);
+    }
+    for (const [x, y] of spots) for (let k = 0; k < leaves; k++) {
+      const px = x + (r() - 0.5) * 34, py = Math.min(mid + S / 4 - 12, Math.max(mid - S / 4 + 12, y + (r() - 0.5) * 34)), a = r() * TAU, l = big * (0.7 + r() * 0.5);
+      c.save(); c.translate(px, py); c.rotate(a);
+      c.fillStyle = `hsl(${88 + r() * 14} ${38 + r() * 14}% ${30 + r() * 20}%)`;
+      c.beginPath(); c.moveTo(-l, 0); c.quadraticCurveTo(-l * 0.3, -l * 0.85, l, 0); c.quadraticCurveTo(-l * 0.3, l * 0.85, -l, 0); c.fill();
+      c.restore();
+    }
+  }
+  const d = c.getImageData(0, 0, S, S).data, back = leaves ? [92, 116, 58] : [74, 58, 48];
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3]! < 40) d.set(back, i); // no dark fringe where a leaf ends
+  const t = new THREE.DataTexture(d, S, S);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.generateMipmaps = true;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.anisotropy = 2;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.needsUpdate = true;
+  return t;
+}
+/** A few open flowers on thin stems. */
+function posy() {
+  const r = random(17), p: number[] = [], n: number[] = [], c: number[] = [], uv: number[] = [];
+  const tri = (hue: Hue, up: number, ...at: Hue[]) => { for (const v of at) { p.push(...v); n.push(0, up, 0); c.push(...hue); uv.push(0.5, 0.5); } };
+  for (let i = 0; i < 6; i++) {
+    const a = i * 2.4 + r(), far = 0.05 + r() * 0.24, x = Math.cos(a) * far, z = Math.sin(a) * far, y = 0.13 + r() * 0.13, big = 0.024 + r() * 0.012, tip = 0.4 * (r() - 0.5);
+    tri([0.12, 0.3, 0.05], 1, [x - 0.004, 0, z], [x + 0.004, 0, z], [x, y, z]);
+    for (let k = 0; k < 5; k++) { const q = (k / 5) * TAU + a, s = 0.62; tri([1, 1, 1], 1, [x, y, z], [x + Math.cos(q - s) * big, y + 0.006 + tip * Math.cos(q) * big, z + Math.sin(q - s) * big], [x + Math.cos(q + s) * big, y + 0.006 + tip * Math.cos(q) * big, z + Math.sin(q + s) * big]); }
+    for (let k = 0; k < 3; k++) { const q = (k / 3) * TAU, w = big * 0.3; tri([1, 0.6, 0.05], 1, [x, y + 0.008, z], [x + Math.cos(q) * w, y + 0.008, z + Math.sin(q) * w], [x + Math.cos(q + 2.1) * w, y + 0.008, z + Math.sin(q + 2.1) * w]); }
+  }
+  const g = new THREE.BufferGeometry();
+  for (const [name, a, size] of [['position', p, 3], ['normal', n, 3], ['color', c, 3], ['uv', uv, 2]] as const) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(a), size));
+  return g;
 }
 function tuft() {
   return mergeGeometries([0, 1, 2].map((i) => {
@@ -223,7 +316,7 @@ white.needsUpdate = true;
 export function forest(scene: THREE.Scene, photo: Photos) {
   const r = random(1), flat = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ roughness: 1, ...o });
   const all = plants(), rows = new Map<number, Plant[]>();
-  for (const p of all) if (p.kind === 'spruce' || p.kind === 'pine') { const k = Math.floor(p.x / 4); rows.set(k, [...(rows.get(k) ?? []), p]); }
+  for (const p of all) if (TREE.has(p.kind)) { const k = Math.floor(p.x / 4); rows.set(k, [...(rows.get(k) ?? []), p]); }
   /** How much of the sky the crowns leave open above a point of the ground, 0.5 to 1. */
   const open = (x: number, z: number) => {
     let k = 1;
@@ -266,7 +359,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   }
 
   // ground: moss and needles, barer beside the road
-  const zs = [0.8, 2, 3.2, 4.4, 5.2, 6.2, 7.2, 8.5, 10, 12, 15, 19, 25, 30, 35, 40, 44, 45.5, 47, 48.5, 50, 51.5, 53, 55, 58, 62, 67, 75, 95, 150], lanes = [...zs.map((z) => -z).reverse(), ...zs];
+  const zs = [0.8, 2, 3.2, 4.4, 5.2, 6.2, 7.2, 8.5, 10, 12, 15, 19, 25, 30, 35, 40, 44, 45.5, 47, 48.5, 50, 51.5, 53, 54.5, 56, 57.5, 59, 60.5, 62, 63.5, 65, 66.5, 69, 72, 75, 78, 81, 84, 87, 90, 93, 96, 99, 102, 104, 107, 111, 117, 126, 145, 190], lanes = [...zs.map((z) => -z).reverse(), ...zs];
   const nx = X1 - X0, land = new THREE.PlaneGeometry(1, 1, nx, lanes.length - 1), pos = land.attributes.position!, uv = land.attributes.uv!, tint = new Float32Array(pos.count * 3);
   const pebbly = new THREE.Color(1.1, 1.55, 2.4), moss = new THREE.Color(0.4, 0.85, 0.6), brown = new THREE.Color(0.8, 0.85, 0.95), turf = new THREE.Color(0.42, 0.95, 0.5), mix = new THREE.Color(); // they tint the photograph of the forest floor
   for (let j = 0; j < lanes.length; j++) for (let i = 0; i <= nx; i++) {
@@ -277,7 +370,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   }
   land.setAttribute('color', new THREE.BufferAttribute(tint, 3));
   land.computeVertexNormals();
-  const floor = new THREE.Mesh(land, frosty(flat({ vertexColors: true, map: photo.needles, normalMap: photo.needlesRelief }), 1));
+  const floor = new THREE.Mesh(land, frosty(flat({ vertexColors: true, map: photo.needles, normalMap: photo.needlesRelief }), 1, turns.soil));
   floor.receiveShadow = true;
   scene.add(floor);
 
@@ -327,40 +420,44 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   strip(-7.5, 7.5, 0.012, far, [90, 15], X0, PARK.x0 - 8);
 
   // plants, in stretches of road so that those behind the camera are skipped
-  const leaf = (map: THREE.Texture, hold: number, how?: Swap) => {
+  const leaf = (map: THREE.Texture, hold: number, how?: Swap, turn?: Turning) => {
     const m = flat({ map, vertexColors: true, alphaTest: 0.35, side: THREE.DoubleSide });
     m.alphaToCoverage = true;
     m.onBeforeCompile = (s) => { clear(s); swap(s, how); s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')) // lit by its own normals from both sides
       .replace('#include <map_fragment>', '#include <map_fragment>\n vec2 px = fwidth(vMapUv) * vec2(textureSize(map, 0)); diffuseColor.a *= 1.0 + 0.45 * max(0.0, log2(max(px.x, px.y)));')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.directDiffuse *= 1.0 + 0.7 * pow(max(0.0, dot(normalize(-vViewPosition), directionalLights[0].direction)), 3.0);'); }; // needles and blades glow against the sun; // small mipmaps lose alpha: far crowns stay dense
-    return frosty(m, hold);
+    return frosty(m, hold, turn);
   };
   const wood = flat({ vertexColors: true, map: photo.bark, normalMap: photo.barkRelief });
   wood.onBeforeCompile = clear;
   frosty(wood, 0.9);
-  const stone = flat({ vertexColors: true, map: white, normalMap: photo.earthRelief, normalScale: new THREE.Vector2(1.5, 1.5) }), blade = leaf(photo.grass, 0.6, 'low'), lace = leaf(photo.fern, 0.8, 'low');
+  const stone = flat({ vertexColors: true, map: white, normalMap: photo.earthRelief, normalScale: new THREE.Vector2(1.5, 1.5) }), blade = leaf(photo.grass, 0.6, 'low', turns.grass), lace = leaf(photo.fern, 0.8, 'low', turns.fern), petal = leaf(white, 0, 'low');
+  const foliage = { spring: twigs(3, 7), summer: twigs(5, 10), winter: twigs(0, 0) };
   stone.onBeforeCompile = clear;
   frosty(stone, 1);
   const DEEP = 17; // trees further aside are never seen close
-  const trees = ([['near', true], ['far', false], [undefined, false]] as const).map(([how, near]) => ({ how, near, fir: spruce(near), tall: pine(near), needle: leaf(photo.branch, 0.62, how) }));
-  type Look = { kind: Kind; how?: Swap; deep?: boolean; parts: [THREE.BufferGeometry, THREE.Material][]; from: THREE.Color; to: THREE.Color };
+  const trees = ([['near', true], ['far', false], [undefined, false]] as const).map(([how, near]) => ({ how, near, fir: spruce(near), tall: pine(near), pale: birch(near), needle: leaf(photo.branch, 0.62, how, turns.needles), sprig: leaf(foliage.summer, 0.4, how, turns.leaves) }));
+  const FLOWERS: [number, number, number][] = [[1.5, 1.5, 1.5], [1.6, 1.1, 0.06], [0.5, 0.28, 1.4]], bunch = posy();
+  type Look = { kind: Kind; how?: Swap; deep?: boolean; only?: (p: Plant) => boolean; parts: [THREE.BufferGeometry, THREE.Material][]; from: THREE.Color; to: THREE.Color };
   const tones = (...[a, b]: [[number, number, number], [number, number, number]]) => ({ from: new THREE.Color(...a), to: new THREE.Color(...b) }); // tints of the photographs
   const looks: Look[] = [
-    ...trees.flatMap(({ how, fir, tall, needle }): Look[] => [
+    ...trees.flatMap(({ how, fir, tall, pale, needle, sprig }): Look[] => [
       { kind: 'spruce', how, deep: !how, parts: how === 'near' ? [[fir.crown, needle]] : [[fir.crown, needle], [fir.core, wood]], ...tones([0.85, 1.25, 1.5], [1.6, 1.75, 1.3]) },
       { kind: 'pine', how, deep: !how, parts: how === 'near' ? [[tall.crown, needle]] : [[tall.crown, needle], [tall.core, wood]], ...tones([1.2, 1.6, 2], [1.9, 2.1, 1.8]) },
+      { kind: 'birch', how, deep: !how, parts: how === 'near' ? [[pale.crown, sprig]] : [[pale.crown, sprig], [pale.core, wood]], ...tones([1, 1.15, 0.9], [1.5, 1.5, 1.1]) },
     ]),
     { kind: 'grass', how: 'low', parts: [[tuft(), blade]], ...tones([1, 1.4, 1.2], [2.2, 2.1, 1.5]) },
     { kind: 'fern', how: 'low', parts: [[fronds(), lace]], ...tones([1.1, 1.5, 1.5], [2, 2, 1.5]) },
+    ...FLOWERS.map((hue, i): Look => ({ kind: 'flower', how: 'low', only: (p) => Math.floor(p.tone * FLOWERS.length) === i, parts: [[bunch, petal]], ...tones(hue, hue) })),
     { kind: 'rock', parts: [[rock(), stone]], ...tones([0.16, 0.165, 0.15], [0.27, 0.25, 0.21]) },
   ];
   const hidden = (p: Plant) => (p.x > PARK.x0 - 14 ? away(p.x, p.z) > 7 : Math.abs(p.z) > DEEP), seen = all.filter((p) => Math.abs(p.z) < 36 /* deeper trees are hidden behind these */ || (p.x > PARK.x0 - 14 && away(p.x, p.z) < 26));
   const at = new THREE.Object3D(), color = new THREE.Color(), pure = new THREE.Color('#ffffff');
-  const swaps: { m: THREE.Object3D; x: number; to: number }[] = []; // how far from the camera each one is needed
+  const swaps: { m: THREE.Object3D; x: number; to: number; spring: boolean }[] = []; // how far from the camera each one is needed
   for (let x = X0; x < X1; x += CHUNK) {
     const bed = seen.filter((p) => p.x >= x && p.x < x + CHUNK);
-    for (const { kind, how, deep, parts, from, to } of looks) {
-      const here = bed.filter((p) => p.kind === kind && (deep === undefined || hidden(p) === deep));
+    for (const { kind, how, deep, only, parts, from, to } of looks) {
+      const here = bed.filter((p) => p.kind === kind && (deep === undefined || hidden(p) === deep) && (!only || only(p)));
       if (!here.length) continue;
       for (const [geo, mat] of parts) {
         const m = new THREE.InstancedMesh(geo, mat, here.length);
@@ -375,7 +472,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
         m.castShadow = how !== 'low' && how !== 'near' && !deep; // deep in the wood nobody sees it; the shade of a tree stays the same when the tree changes
         m.receiveShadow = true;
         scene.add(m);
-        swaps.push({ m, x, to: how === 'near' ? NEAR : how === 'low' ? LOW : 172 /* all haze */ });
+        swaps.push({ m, x, to: how === 'near' ? NEAR : how === 'low' ? LOW : 172 /* all haze */, spring: kind === 'flower' });
       }
     }
   }
@@ -392,18 +489,24 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   scene.add(dome);
   const fog = (scene.fog = new THREE.Fog(0xffffff, 28, 170)), below = (scene.background = new THREE.Color());
 
-  // falling snow: a box of flakes that travels with the camera, while each flake keeps its place in the world
-  const BOX = [26, 12, 26] as const, seeds = new Float32Array(9000 * 3).map(() => r()), sky3 = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(seeds, 3)), fall = { t: { value: 0 }, eye: { value: new THREE.Vector3() }, tall: { value: 800 }, hue: { value: new THREE.Color() } };
+  // falling snow, or leaves: a box of flakes that travels with the camera, while each flake keeps its place in the world
+  const BOX = [26, 12, 26] as const, seeds = new Float32Array(9000 * 3).map(() => r()), sky3 = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(seeds, 3)), fall = { t: { value: 0 }, eye: { value: new THREE.Vector3() }, tall: { value: 800 }, hue: { value: new THREE.Color() }, litter };
   const flakes = new THREE.Points(sky3, new THREE.ShaderMaterial({
     uniforms: fall, transparent: true, depthWrite: false,
-    vertexShader: `uniform float t, tall; uniform vec3 eye; varying float seen; void main() {
- vec3 box = vec3(${BOX.map((n) => n.toFixed(1)).join()}), own = fract(position.zxy * 7.31), p = position * box + vec3(0.7, -1.3 - own.x * 0.9, 0.35) * t + 0.25 * sin(t * (0.8 + own) + own.yzx * 6.28);
+    vertexShader: `uniform float t, tall, litter; uniform vec3 eye; varying float seen; varying vec4 vOwn; void main() {
+ vec3 box = vec3(${BOX.map((n) => n.toFixed(1)).join()}), own = fract(position.zxy * 7.31), p = position * box + vec3(0.7, -1.3 - own.x * 0.9 + 0.75 * litter, 0.35) * t + (0.25 + 0.3 * litter) * sin(t * (0.8 + own) + own.yzx * 6.28);
  p = eye + mod(p - eye, box) - box * 0.5;
  vec4 v = viewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * v;
- float wide = (0.016 + 0.02 * own.y) * projectionMatrix[1][1] * tall / -v.z;
- gl_PointSize = clamp(wide, 1.5, 14.0); seen = min(1.0, wide / 1.5) * smoothstep(0.6, 1.6, -v.z) * smoothstep(13.0, 9.0, -v.z);
+ vOwn = vec4(own, t * (1.5 + 2.0 * own.z) + own.y * 6.28); if (litter > 0.5 && fract(own.z * 53.7) > 0.05) gl_Position = vec4(0.0, 0.0, 2.0, 1.0); // few leaves, many flakes
+ float wide = (0.016 + 0.02 * own.y) * (1.0 + 3.5 * litter) * projectionMatrix[1][1] * tall / -v.z;
+ gl_PointSize = clamp(wide, 1.5, 14.0 + 40.0 * litter); seen = min(1.0, wide / 1.5) * smoothstep(0.6, 1.6, -v.z) * smoothstep(13.0, 9.0, -v.z);
 }`,
-    fragmentShader: 'uniform vec3 hue; varying float seen; void main() { gl_FragColor = vec4(hue, 0.85 * seen * smoothstep(0.5, 0.15, length(gl_PointCoord - 0.5))); }',
+    fragmentShader: `uniform vec3 hue; uniform float litter; varying float seen; varying vec4 vOwn; void main() {
+ vec2 p = gl_PointCoord - 0.5;
+ if (litter < 0.5) { gl_FragColor = vec4(hue, 0.85 * seen * smoothstep(0.5, 0.15, length(p))); return; }
+ p = mat2(cos(vOwn.w), sin(vOwn.w), -sin(vOwn.w), cos(vOwn.w)) * p / vec2(1.0, 0.18 + 0.5 * abs(sin(vOwn.w * 1.7))); // a leaf turns over as it falls
+ gl_FragColor = vec4(hue * mix(vec3(0.75, 0.4, 0.05), vec3(0.6, 0.16, 0.04), vOwn.x), seen * smoothstep(0.47, 0.4, length(p)));
+}`,
   }));
   flakes.frustumCulled = flakes.visible = false;
   flakes.renderOrder = 4;
@@ -412,20 +515,26 @@ export function forest(scene: THREE.Scene, photo: Photos) {
   // what the bike and the crowns reflect: sky above, the wood around, ground below, brighter towards the sun
   const around = new THREE.Scene(), ball = new THREE.Mesh(new THREE.SphereGeometry(10, 48, 32), new THREE.MeshBasicMaterial({ side: THREE.BackSide, vertexColors: true })), v = new THREE.Vector3();
   around.add(ball);
+  let blooms = false;
 
   return {
     strip, clear, around, dirt: gravelly, open, plants: all,
-    /** Clear day in the light theme, dusk in the dark one; in winter it snows from a grey sky. */
-    air(dark: boolean, winter: boolean) {
+    /** Clear day in the light theme, dusk in the dark one; in winter it snows from a grey sky, in autumn leaves fall through a warm haze. */
+    air(dark: boolean, season: Season) {
+      const winter = season === 'winter', autumn = season === 'autumn', by = <T,>(spring: T, summer: T, fall: T, cold: T) => ({ spring, summer, autumn: fall, winter: cold })[season];
       snow.value = Number(winter);
-      flakes.visible = winter;
+      litter.value = Number(autumn);
+      blooms = season === 'spring';
+      for (const [k, { share, hueA, hueB }] of Object.entries(turns)) { const [n, a, b] = (TINTS[k as keyof typeof TINTS] as Partial<Record<Season, Tint>>)[season] ?? PLAIN; share.value = n; hueA.value.setRGB(...a); hueB.value.setRGB(...b); }
+      for (const { sprig } of trees) sprig.map = season === 'autumn' ? foliage.summer : foliage[season];
+      flakes.visible = winter || autumn;
       fall.hue.value.set(dark ? '#9fb0c8' : '#ffffff').multiplyScalar(dark ? 0.7 : 1.3);
-      heaven.gloom.value = winter ? 0.8 : 0;
-      [fog.near, fog.far] = winter ? [16, 135] : [28, 170];
-      const haze = new THREE.Color(dark ? '#26343f' : winter ? '#cdd6de' : '#cfdcdf'), top = new THREE.Color(dark ? '#0b1420' : winter ? '#b4c2d0' : '#6fa3cf');
+      heaven.gloom.value = by(0, 0, 0.12, 0.8);
+      [fog.near, fog.far] = by([30, 172], [28, 170], [20, 155], [16, 135]);
+      const haze = new THREE.Color(dark ? by('#26343f', '#26343f', '#2c3238', '#26343f') : by('#d2e3ea', '#cfdcdf', '#dfd6c6', '#cdd6de')), top = new THREE.Color(dark ? '#0b1420' : by('#62a6da', '#6fa3cf', '#86a2ba', '#b4c2d0'));
       for (const c of [fog.color, below, heaven.haze.value]) c.copy(haze).multiplyScalar(dark ? 1.1 : 1.15);
-      heaven.tint.value.set(dark ? '#4a5160' : '#ffffff').multiplyScalar(dark ? 1 : 1.7);
-      const wood = new THREE.Color(dark ? '#16242a' : '#2c3d24'), soil = new THREE.Color(winter ? (dark ? '#3a4654' : '#b9c4d0') : dark ? '#1a2024' : '#5d5440'), glow = new THREE.Color(dark ? '#6f8fc0' : winter ? '#e8ecf0' : '#ffe2b0');
+      heaven.tint.value.set(dark ? '#4a5160' : autumn ? '#fff1de' : '#ffffff').multiplyScalar(dark ? 1 : 1.7);
+      const wood = new THREE.Color(dark ? '#16242a' : by('#38521f', '#2c3d24', '#4d3d1c', '#2c3d24')), soil = new THREE.Color(dark ? (winter ? '#3a4654' : '#1a2024') : by('#56603a', '#5d5440', '#6e5230', '#b9c4d0')), glow = new THREE.Color(dark ? '#6f8fc0' : by('#fff0cc', '#ffe2b0', '#ffcf8c', '#e8ecf0'));
       shade(ball.geometry, () => 1);
       const q = ball.geometry.attributes.position!, b = ball.geometry.attributes.color!;
       for (let i = 0; i < q.count; i++) {
@@ -441,7 +550,7 @@ export function forest(scene: THREE.Scene, photo: Photos) {
       fall.t.value = (performance.now() / 1000) % 3600;
       fall.eye.value.copy(camera.position);
       fall.tall.value = tall / 2;
-      for (const s of swaps) s.m.visible = Math.max(s.x - camera.position.x, camera.position.x - s.x - CHUNK) < s.to;
+      for (const s of swaps) s.m.visible = (blooms || !s.spring) && Math.max(s.x - camera.position.x, camera.position.x - s.x - CHUNK) < s.to;
       camera.updateMatrixWorld();
       rider.value.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
     },

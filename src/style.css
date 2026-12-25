@@ -211,6 +211,9 @@ select { height: 28px; padding: 0 8px; border: 0; border-radius: calc(7px * var(
 .in-park .ride-foot div { visibility: hidden; }
 .ride-foot .btn + .btn { margin-left: -12px; }
 .ride-foot div i { display: block; width: 0; height: 100%; background: var(--ink); }
+.ride-sit { position: absolute; z-index: 1; left: 50%; bottom: 20px; transform: translateX(-50%); height: 40px; padding: 0 18px; background: color-mix(in srgb, var(--surface) 88%, transparent); box-shadow: var(--shadow); }
+.ride-sit:hover { background: var(--surface); }
+.ride-sit[hidden] { display: none; }
 .ride-touch, #leave, [data-go="more"] { display: none; } /* a mouse has a keyboard beside it; phones are at the end */
 .ride:not(.in-park) [data-k="trick"] { display: none; }
 .riding:not(.folded) .inspector { display: block; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--well-2) transparent; }
@@ -329,6 +332,7 @@ select { height: 28px; padding: 0 8px; border: 0; border-radius: calc(7px * var(
   .ride-touch [data-k="down"] { right: calc(var(--right) + 94px); width: 68px; height: 68px; font-size: 13px; }
   .ride-touch [data-k="trick"] { bottom: calc(var(--under) + 94px); right: calc(var(--right) + 8px); width: 68px; height: 68px; font-size: 13px; }
   .ride-touch button:active { background: var(--surface); }
+  .ride-sit { z-index: 2; bottom: calc(var(--under) + 180px); height: 44px; }
   .ride-pad { position: absolute; left: 0; bottom: 0; width: calc(50% - 20px); height: 55%; touch-action: none; }
   .ride-pad span { position: absolute; left: var(--left); bottom: var(--under); display: grid; place-items: center; width: 144px; height: 68px; border-radius: 34px; background: color-mix(in srgb, var(--surface) 45%, transparent); }
   .ride-pad i { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 50%; background: var(--glass); font-size: 13px; font-weight: 600; font-style: normal; }

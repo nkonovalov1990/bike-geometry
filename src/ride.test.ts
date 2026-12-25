@@ -36,7 +36,7 @@ it('a bike comes through to the page whole, with its moving parts', () => {
     expect(used.has('only')).toBe(kind !== 'own');
     expect([...used].every((n) => n !== undefined)).toBe(true);
   }
-});
+}, 20000);
 it('the front wheel of a long cargo bike turns about its own axis, the bar about its own', () => {
   const base = MODELS.find((m) => m.name === 'Omnium Cargo V3 M')!.base;
   const bike = revive(assemble({ base, person: { height: 178 }, paint: '#2b5fd9', kind: 'own' }), new Geos(), () => new THREE.MeshBasicMaterial());

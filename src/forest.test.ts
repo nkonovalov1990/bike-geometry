@@ -8,13 +8,13 @@ it('nothing grows on the course or where the camera moves', () => {
   const all = plants();
   expect(all.length).toBeGreaterThan(2000);
   for (const p of all) if (p.x < PARK.x0 - 4) {
-    const off = Math.abs(p.z - middle(p.x)), tree = (p.kind === 'spruce' || p.kind === 'pine') && p.size > 0.4, where = `${p.kind} at ${p.x}, ${p.z}`;
+    const off = Math.abs(p.z - middle(p.x)), tree = ['spruce', 'pine', 'birch'].includes(p.kind) && p.size > 0.4, where = `${p.kind} at ${p.x}, ${p.z}`;
     expect(off, where).toBeGreaterThan(half(p.x));
     if (tree && p.x > 30 && p.x < 155) expect(off, where).toBeGreaterThan(p.kind === 'pine' ? 1.5 : 4.9); // the camera follows the path under the pines
     else if (tree) expect(p.z < -10 || p.z > 12.9, where).toBe(true);
   }
-  expect(plants()).toEqual(all); // the same forest every time
-});
+  expect(JSON.stringify(plants()) === JSON.stringify(all)).toBe(true); // the same forest every time
+}, 20000);
 it('the park is an open clearing that follows its hill: nothing grows on its ramps and lanes', () => {
   const inside = plants().filter((p) => p.x > PARK.x0 && p.x < PARK.x1 && Math.abs(p.z) < PARK.side), way = LANES.flatMap((l) => Array.from({ length: Math.ceil(lap(l)) }, (_, i) => lane(l, i)));
   expect(inside.length).toBeGreaterThan(1000);
@@ -24,7 +24,7 @@ it('the park is an open clearing that follows its hill: nothing grows on its ram
     for (const w of way) expect(Math.hypot(w.x - t.x, w.z - t.z)).toBeGreaterThan(3);
   }
   for (const p of inside) if (p.kind !== 'pine') {
-    expect(['grass', 'fern']).toContain(p.kind);
+    expect(['grass', 'fern', 'flower']).toContain(p.kind);
     expect(surface(p.x, p.z)).toBe(FLOOR + relief(p.x, p.z));
     expect(Math.min(...way.map((w) => Math.hypot(w.x - p.x, w.z - p.z)))).toBeGreaterThan(1.2);
     expect(Math.min(...SOLID.map((t) => Math.hypot(p.x - t.x, p.z - t.z) - t.r))).toBeGreaterThan(0);

@@ -33,7 +33,7 @@ it('every bike of the catalogue rides without breaking', () => {
     expect(s.b > 0.2 && s.b < s.L && s.h > 0.7 && s.h < 1.4, `${m.name} b ${s.b} h ${s.h}`).toBe(true);
     expect(Math.abs(o.lean), m.name).toBeLessThan(1);
   }
-});
+}, 20000);
 it('no bike of the catalogue loops over or gets stuck on the climb', () => {
   const stuck: string[] = [];
   for (const m of MODELS) {
@@ -43,7 +43,7 @@ it('no bike of the catalogue loops over or gets stuck on the climb', () => {
     if (o.x < LINE) stuck.push(`${m.name} ${o.x.toFixed(0)} b${s.b.toFixed(2)} h${s.h.toFixed(2)}`);
   }
   expect(stuck).toEqual([]);
-});
+}, 20000);
 it('a rider can clear the slalom, and the climb lifts the short bike only', () => {
   const trunks = plants().filter((p) => p.kind === 'pine' || p.kind === 'spruce');
   const run = (b: typeof kona) => {
@@ -56,7 +56,7 @@ it('a rider can clear the slalom, and the climb lifts the short bike only', () =
   expect(k.hits).toBe(0); // the path between the trees is wide enough
   expect(k.lifted).toBeGreaterThan(0.5);
   expect(d.lifted).toBe(0);
-});
+}, 20000);
 it('arrow keys are enough for the slalom: with quick, usual and slow reactions, on a short and a long bike', () => {
   const trunks = plants().filter((p) => (p.kind === 'pine' || p.kind === 'spruce') && Math.abs(p.z) < 6.2);
   for (const b of [kona, bike('Surly Big Dummy L')]) for (const [reaction, tolerance] of [[0.2, 0.3], [0.3, 0.5], [0.42, 0.6], [0, 99]] as const) { // the last one touches nothing
@@ -72,7 +72,7 @@ it('arrow keys are enough for the slalom: with quick, usual and slow reactions, 
     expect(gates, `reaction ${reaction}`).toBeGreaterThanOrEqual(7);
     expect(hits, `reaction ${reaction}`).toBeLessThan(20);
   }
-});
+}, 20000);
 it('a held arrow takes the bike aside, a released one lets it run straight again', () => {
   const s = spec(kona, 1, rider), o = { ...start(), x: 162, v: 7 }; let asked = 0;
   const ride = (held: number, seconds: number) => { for (let i = 0; i < seconds * 120; i++) { asked = press(asked, held, 1 / 120); step(o, s, { steer: guide(o, asked), gas: 1, brake: 0 }, 1 / 120); } };

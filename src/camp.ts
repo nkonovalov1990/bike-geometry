@@ -1,7 +1,7 @@
 // What stands in the bike park: earth and wooden ramps in exactly the shape the physics rides on, the gate, tents, flags and lamps. Metres; built once.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { COFFEE, FLOOR, LANES, PARK, RAMPS, TENTS, bare, berm, length, profile, relief, skirt, type Ramp } from './park';
+import { CHAIR, COFFEE, FLOOR, LANES, PARK, RAMPS, TABLE, TABLES, TENTS, bare, berm, chair, length, profile, relief, skirt, type Ramp } from './park';
 import { frosty, white } from './forest';
 import { smooth } from './physics';
 
@@ -37,10 +37,15 @@ export function camp(scene: THREE.Scene, world: World) {
   };
   const long = PARK.x1 - PARK.x0 + 4, wide = PARK.side * 2, floor = add(earthy(sheet(Math.round(long * 1.2), Math.round(wide * 1.5), (u, v) => { const x = PARK.x0 - 3 + u * long, z = -PARK.side + v * wide; return [x, base(x, z), z]; }), (x, _, z) => bare(x, z) * smooth(x, PARK.x0 - 3, PARK.x0 + 2)), world.dirt, false);
   floor.renderOrder = -1;
+  { // only where the earth is bare: the rest would be drawn for nothing
+    const all = floor.geometry.index!.array, tone = floor.geometry.attributes.color!, some: number[] = [];
+    for (let i = 0; i < all.length; i += 3) if ([0, 1, 2].some((k) => tone.getW(all[i + k]!) > 0.004)) some.push(all[i]!, all[i + 1]!, all[i + 2]!);
+    floor.geometry.setIndex(some);
+  }
   const rise = (x: number, y: number, z: number) => smooth(y - base(x, z), 0, 0.12); // the foot of a ramp melts into the ground
   const heaps = RAMPS.filter((r) => !r.wood).map((r) => { const w = r.width / 2 + skirt(r), s = length(r); return sheet(Math.ceil(s / 0.22), Math.ceil(w / 0.2), (u, v) => place(r, u * s, (v * 2 - 1) * w), r.back); });
   const banks = LANES.flatMap((l) => [l.x1, l.x0].map((x0, back) => sheet(60, 14, (u, v) => {
-    const a = (u - 0.5) * Math.PI, d = l.r - 0.4 + v * 5.6, x = x0 + (back ? -1 : 1) * Math.cos(a) * d, z = Math.sin(a) * d;
+    const a = (u - 0.5) * Math.PI, d = l.r - 0.4 + v * 5.6, x = x0 + (back ? -1 : 1) * Math.cos(a) * d, z = l.z + Math.sin(a) * d;
     return [x, base(x, z) + berm(l, x, z), z];
   }, !back)));
   add(earthy(mergeGeometries([...heaps, ...banks]), rise, 1.12), world.dirt);
@@ -98,7 +103,7 @@ export function camp(scene: THREE.Scene, world: World) {
     };
     const metal = '#8d9298', cloths = ['#2f6b5e', '#c4562a', '#2d4f7c', '#b58a2a', '#6d3b52'];
     cloths.forEach((cloth, i) => {
-      const { put, pole } = seat(0.35 + (i * Math.PI * 2) / 5, 1.75);
+      const { put, pole } = seat(chair(i), CHAIR);
       for (const z of [-0.28, 0.28]) { // two crossed legs, a back post and an arm rest on each side
         pole([0.27, 0, z], [-0.27, 0.42, z], metal);
         pole([-0.3, 0, z], [0.25, 0.42, z], metal);
@@ -112,8 +117,8 @@ export function camp(scene: THREE.Scene, world: World) {
         return u < 0.5 ? [0.25 - 0.49 * t, 0.42 - 0.1 * Math.sin((t * Math.PI) / 2) - sag, (v - 0.5) * 0.54] : [-0.24 - 0.19 * t, 0.32 + 0.54 * t - sag, (v - 0.5) * 0.54];
       }), cloth);
     });
-    [1, 2, 4].forEach((k, i) => {
-      const { put, pole } = seat(0.35 + ((k + 0.5) * Math.PI * 2) / 5, 1.72), high = 0.4;
+    TABLES.forEach((k, i) => {
+      const { put, pole } = seat(chair(k + 0.5), TABLE.far), { high } = TABLE;
       for (let s = 0; s < 5; s++) put(new THREE.BoxGeometry(0.068, 0.012, 0.5).translate((s - 2) * 0.074, high, 0), '#b9bec4');
       for (const z of [-0.2, 0.2]) { pole([-0.16, 0, z], [0.16, high, z], metal); pole([0.16, 0, z], [-0.16, high, z], metal); }
       const mugs = [['#e9e4d8', -0.08, -0.13], ['#c23a2c', 0.07, 0.02], ['#2b5fa8', -0.06, 0.16]] as const;
@@ -131,7 +136,7 @@ export function camp(scene: THREE.Scene, world: World) {
     thing(new THREE.CylinderGeometry(0.5, 0.5, 0.03, 20), '#1b1816', COFFEE.x, 0.015, COFFEE.z);
     for (let i = 0; i < 6; i++) thing(new THREE.CylinderGeometry(0.045, 0.055, 0.72, 8).rotateZ(1.05).translate(0.16, 0.2, 0).rotateY((i * Math.PI) / 3 + 0.2), i % 2 ? '#3b2616' : '#241710', COFFEE.x, 0, COFFEE.z);
   }
-  const hues = ['#d8352f', '#f0ede4', '#2b5fd9', '#e0a020', '#148a8a'], flags: [number, number][] = [[454, -9], [454, 9], [500, -7.5], [500, 7.5], [490, -34], [508, -34], [500, 34], [540, 34], [560, -20], [560, 20], [656, -9], [656, 9], [656, -31], [656, 31]];
+  const hues = ['#d8352f', '#f0ede4', '#2b5fd9', '#e0a020', '#148a8a'], flags: [number, number][] = [[454, -9], [454, 9], [500, -7.5], [500, 7.5], [490, -34], [508, -34], [500, 34], [540, 34], [560, -20], [560, 20], [656, -9], [656, 9], [656, -31], [656, 31], [454, -64], [454, 64], [567, -62], [567, 62], [492, -83], [556, -83], [492, 83], [556, 83], [690, -9], [690, 9], [724, -9], [764, -9], [764, 9]];
   flags.forEach(([x, z], i) => {
     thing(new THREE.CylinderGeometry(0.025, 0.04, 4.2, 8), '#d6d8db', x, 2.1, z);
     const cloth = sheet(8, 6, (u, v) => [u * 0.75 * (1 - 0.25 * v * v), 1.4 + v * 2.7, 0.08 * Math.sin(u * 5 + v * 2) * u]);
@@ -157,7 +162,7 @@ export function camp(scene: THREE.Scene, world: World) {
 
   // strings of lamps between the flag poles; they are lit at dusk
   const bulbs: THREE.BufferGeometry[] = [], bulb = new THREE.IcosahedronGeometry(0.055, 1);
-  for (const [a, b] of [[4, 5], [6, 7], [0, 2], [1, 3], [10, 12], [11, 13]] as const) for (let i = 1; i < 18; i++) { const t = i / 18, [x, z] = flags[a]!, [x1, z1] = flags[b]!; bulbs.push(bulb.clone().translate(x + (x1 - x) * t, base(x, z) + (base(x1, z1) - base(x, z)) * t + 4 - 3.2 * t * (1 - t), z + (z1 - z) * t)); }
+  for (const [a, b] of [[4, 5], [6, 7], [0, 2], [1, 3], [10, 12], [11, 13], [18, 19], [20, 21], [24, 25]] as const) for (let i = 1; i < 18; i++) { const t = i / 18, [x, z] = flags[a]!, [x1, z1] = flags[b]!; bulbs.push(bulb.clone().translate(x + (x1 - x) * t, base(x, z) + (base(x1, z1) - base(x, z)) * t + 4 - 3.2 * t * (1 - t), z + (z1 - z) * t)); }
   const glow = new THREE.MeshBasicMaterial();
   add(mergeGeometries(bulbs), glow, false).receiveShadow = false;
 
@@ -172,7 +177,15 @@ export function camp(scene: THREE.Scene, world: World) {
   const smoke = Array.from({ length: 7 }, () => puff(false)), halo = puff(true), flames = Array.from({ length: 22 }, () => puff(true)), hot = new THREE.Color('#ffd070'), cool = new THREE.Color('#e03a08');
   halo.position.set(COFFEE.x, y0 + 0.45, COFFEE.z);
   halo.material.color.set('#ff7a22');
+  /** Your mug: it waits on a table until you sit down. */
+  function mug() {
+    const paintOne = (g: THREE.BufferGeometry, hue: string) => { const c = new THREE.Color(hue); return paint(g.toNonIndexed(), () => c); };
+    const m = add(mergeGeometries([paintOne(new THREE.CylinderGeometry(0.042, 0.038, 0.09, 24, 1, true), '#e8a020'), paintOne(new THREE.CircleGeometry(0.038, 24).rotateX(Math.PI / 2).translate(0, -0.045, 0), '#e8a020'), paintOne(new THREE.TorusGeometry(0.026, 0.006, 8, 18).translate(-0.055, 0, 0), '#e8a020'), paintOne(new THREE.CircleGeometry(0.039, 24).rotateX(-Math.PI / 2).translate(0, 0.032, 0), '#1e0d05')]), frosty(new THREE.MeshStandardMaterial({ map: white, vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }), 0));
+    m.visible = false;
+    return m;
+  }
   return {
+    mug,
     /** `t` seconds: any clock. */
     burn(t: number) {
       flames.forEach((s, i) => {
