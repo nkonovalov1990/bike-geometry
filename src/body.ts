@@ -26,7 +26,8 @@ function skeleton(o: Stance) {
   const bones: Limb[] = [{ a: [0, 0, 0], b: shoulder }, { a: head, b: [head[0], head[1] + 1, 0] }, thigh, left(thigh), calf, left(calf), upper, left(upper), fore, left(fore)];
   return { up, shoulder, head, thigh, calf, upper, fore, bones };
 }
-export const BONES = skeleton(RIDING).bones, FEET = skeleton(UPRIGHT).bones;
+/** On its feet the body has one bone more, the last: the pelvis, which turns against the shoulders. */
+export const BONES = skeleton(RIDING).bones, FEET: Limb[] = [...skeleton(UPRIGHT).bones, { a: [0, 0, 0], b: [0, 100, 0] }];
 
 // ---------- the naked shape ----------
 type Rows = readonly (readonly number[])[];
@@ -279,11 +280,26 @@ function dressed(min: [number, number], max: [number, number], deep: number, bon
   const made = mesh(min, max, deep, 10, WEAR.length, 34, (into, at, count) => { const d = body(); wear(d, into, at, count); return d; });
   return Object.fromEntries(WEAR.map((name, i) => [name, rig(name === 'top' || name === 'shorts' ? marked(geometry(made[i]!), name === 'shorts') : geometry(made[i]!), bones, bones !== BONES && name === 'top')])) as Sculpture['body'];
 }
+/** What the trunk carries passes over to the pelvis towards the hips, in place of the bone that matters least. */
+function girdle(g: THREE.BufferGeometry) {
+  const { position: p, skinIndex, skinWeight } = g.attributes, index = skinIndex!.array, weight = skinWeight!.array;
+  for (let i = 0; i < p!.count; i++) {
+    const at = [0, 1, 2, 3].map((c) => i * 4 + c), trunk = at.find((c) => index[c] === 0 && weight[c]! > 0), share = 1 - smoother(p!.getY(i), 0.08 * BACK_LEN, 0.45 * BACK_LEN);
+    if (trunk === undefined || !share) continue;
+    const least = at.reduce((a, b) => (b !== trunk && (a === trunk || weight[b]! < weight[a]!) ? b : a)), rest = 1 - weight[least]!;
+    weight[least] = 0;
+    for (const c of at) weight[c]! /= rest;
+    index[least] = FEET.length - 1;
+    weight[least] = weight[trunk]! * share;
+    weight[trunk]! *= 1 - share;
+  }
+}
 /** The same body standing, `upright.bin`: bent upright by its bones alone, the riding one has cushions for shoulders and a shirt with tails. */
 export function standing(): Sculpture['body'] {
   take(UPRIGHT);
-  const made = dressed([-280, -960], [280, 700], 500, FEET);
+  const made = dressed([-280, -960], [280, 700], 500, FEET.slice(0, -1));
   take(RIDING);
+  Object.values(made).forEach(girdle);
   return made;
 }
 /** Two seconds of work: the site loads its result, `rider.bin`; the test of this file writes it anew when it is deleted. */

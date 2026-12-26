@@ -42,11 +42,12 @@ export class Figure {
   private skeleton: THREE.Skeleton;
   private upright?: THREE.Skeleton;
   private stood?: Sculpture['body'];
+  private pelvis = new THREE.Bone();
   private wear: { name: keyof Sculpture['body']; mesh: THREE.SkinnedMesh; bent: THREE.BufferGeometry }[] = [];
   constructor(form: Sculpture, private pose: Pose, height: number, private pivot: { x: number; y: number }, private axis: THREE.Vector3, private pedalZ: number, private m: Mats) {
     const H = (this.H = height * 10), k = H / TALL, { hip, shoulder } = pose;
     const bones = BONES.map(() => new THREE.Bone()), [trunk, head, thighR, thighL, calfR, calfL, upperR, upperL, foreR, foreL] = bones as [THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone, THREE.Bone];
-    this.group.add(...bones);
+    this.group.add(...bones, this.pelvis);
     for (const cloth of Object.values(this.m)) cloth.onBeforeCompile = (s) => { // stripes in the frame's colour, zip and sleeve seams, drawn sharp at any distance; skin and shoes have no marks but share the shader
       s.uniforms.trim = { value: (this.m.accent as THREE.MeshStandardMaterial).color };
       s.vertexShader = s.vertexShader.replace('void main() {', 'attribute vec3 mark; varying vec3 vMark;\nvoid main() { vMark = mark;');
@@ -65,7 +66,7 @@ export class Figure {
       this.wear.push({ name: mat as keyof Sculpture['body'], mesh: o, bent: g });
       this.group.add(o);
     }
-    for (const o of bones) o.scale.setScalar(k);
+    for (const o of [...bones, this.pelvis]) o.scale.setScalar(k);
     this.trunk = trunk;
     this.head = head;
     this.torso(hip, shoulder);
@@ -168,15 +169,17 @@ export class Figure {
   /** Lays the body over thirteen points of that order; `toes`: where the feet point, if it is not limp. */
   drape(p: THREE.Vector3[], toes?: readonly THREE.Vector3[], loose = 0) {
     const [hipR, hipL, topR, topL, head] = p as [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3], k = this.H / TALL;
-    const right = topR.clone().sub(topL).normalize(), low = hipR.clone().add(hipL).multiplyScalar(0.5), high = topR.clone().add(topL).multiplyScalar(0.5);
-    const turned = (o: THREE.Object3D, up: THREE.Vector3) => { const y = up.clone().normalize(), x = y.clone().cross(right).normalize(); o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y))); return x; };
+    const right = topR.clone().sub(topL).normalize(), across = hipR.clone().sub(hipL).normalize(), low = hipR.clone().add(hipL).multiplyScalar(0.5), high = topR.clone().add(topL).multiplyScalar(0.5);
+    const turned = (o: THREE.Object3D, up: THREE.Vector3, side = right) => { const y = up.clone().normalize(), x = y.clone().cross(side).normalize(); o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y))); return x; };
     this.place(this.trunk, low, high, right);
     this.head.position.copy(head);
-    turned(this.head, head.clone().sub(high));
+    turned(this.head, head.clone().sub(high), toes ? right.clone().add(across) : right); // who walks looks ahead, whichever way the shoulders turn
+    this.pelvis.position.copy(low);
+    turned(this.pelvis, high.clone().sub(low).normalize().add(V(0, 1, 0)), across);
     this.limbs.forEach(({ side, leg, arm, foot, hand }, n) => {
       const [hip, top, knee, ankle, elbow, wrist] = [0, 2, 5, 7, 9, 11].map((i) => p[i + n]!) as [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3], shin = knee.clone().sub(ankle).normalize();
-      this.place(leg[0]!, hip, knee, right);
-      this.place(leg[1]!, knee, ankle, right);
+      this.place(leg[0]!, hip, knee, across);
+      this.place(leg[1]!, knee, ankle, across);
       this.place(arm[0]!, top, elbow, right);
       this.place(arm[1]!, elbow, wrist, right);
       if (toes) { const x = toes[n]!, z = x.clone().cross(V(0, 1, 0)).normalize(), y = z.clone().cross(x); foot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)); foot.position.copy(ankle).addScaledVector(x, 85 * k).addScaledVector(y, -85 * k); }
@@ -200,7 +203,7 @@ export class Figure {
   stand(up?: Sculpture['body']) {
     if (up === this.stood) return;
     this.stood = up;
-    if (up) this.upright ??= new THREE.Skeleton(this.skeleton.bones, this.rest(FEET));
+    if (up) this.upright ??= new THREE.Skeleton([...this.skeleton.bones, this.pelvis], this.rest(FEET));
     for (const { name, mesh, bent } of this.wear) { mesh.geometry = up?.[name] ?? bent; mesh.bind(up ? this.upright! : this.skeleton, new THREE.Matrix4()); }
   }
   private risen(up: number): Pose {
